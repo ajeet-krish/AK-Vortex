@@ -124,10 +124,15 @@ export class FallbackRenderer {
     const pixels = imageData.data;
 
     for (let y = 0; y < this.ny; y++) {
+      // Flip Y: putImageData places row 0 at the canvas TOP.  Data row 0 is
+      // the bottom wall (solver writes Y-UP), so write it to the last canvas
+      // row so the bottom wall renders at the screen bottom, matching the WebGL
+      // renderer and Python's imshow(origin='lower').
+      const canvasRow = this.ny - 1 - y;
       for (let x = 0; x < this.nx; x++) {
         const idx = y * this.nx + x;
         const val = fieldData[idx];
-        const pi = idx * 4;
+        const pi = (canvasRow * this.nx + x) * 4;
 
         // Obstacle cells get a dark background
         if (this.obstacleData && this.obstacleData[idx] > 0.5) {

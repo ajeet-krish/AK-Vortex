@@ -19,7 +19,8 @@ constexpr int NUM_DIRECTIONS = 9;
 // Simulation case type
 enum class CaseType { CYLINDER, CAVITY, STEP,
                       CYLINDER_NEAR_WALL, SIDE_BY_SIDE,
-                      ROTATING_CYLINDER, ORIFICE_PLATE, URBAN_CITYGRID };
+                      ROTATING_CYLINDER, ORIFICE_PLATE, URBAN_CITYGRID,
+                      CUSTOM_GEOMETRY };
 
 // Collision operator type
 enum class CollisionType { MRT, BGK };

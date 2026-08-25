@@ -534,7 +534,7 @@ inline void execute_time_step(LBMCapabilities& sys, double tau, double u_inflow)
                 }
             }
         }
-    } else if (g_case == CaseType::URBAN_CITYGRID) {
+    } else if (g_case == CaseType::URBAN_CITYGRID || g_case == CaseType::CUSTOM_GEOMETRY) {
         // No periodic wrapping -- all boundaries are solid walls or BCs.
         // BCs (enforce_inflow/enforce_outflow) are applied after streaming.
         #pragma omp parallel for collapse(2)
@@ -835,6 +835,9 @@ inline void execute_time_step(LBMCapabilities& sys, double tau, double u_inflow)
             enforce_east_outflow(sys);
         }
     } else {
+        // Default: STANDARD and CUSTOM_GEOMETRY cases
+        // CUSTOM_GEOMETRY uses top/bottom wall bounce-back from streaming,
+        // plus left inlet / right outflow here.
         enforce_inflow(sys, u_inflow);
         enforce_outflow(sys);
     }
@@ -938,8 +941,14 @@ inline void execute_time_step(LBMCapabilities& sys, double tau, double u_inflow)
                 for (int i = 0; i < 9; ++i) {
                     int nx = x + cx[i];
                     int ny = y + cy[i];
-                    if (ny < 0) ny += NY;
-                    if (ny >= NY) ny -= NY;
+                    if (ny < 0 || ny >= NY) {
+                        // Non-periodic cases (walls at top/bottom): skip
+                        // out-of-domain neighbors (consistent with streaming).
+                        if (g_case == CaseType::CUSTOM_GEOMETRY ||
+                            g_case == CaseType::URBAN_CITYGRID) continue;
+                        if (ny < 0) ny += NY;
+                        if (ny >= NY) ny -= NY;
+                    }
                     if (nx < 0 || nx >= NX) continue;
 
                     int target_idx = node_index(nx, ny);
@@ -1133,6 +1142,7 @@ inline void save_json_frame(const LBMCapabilities& sys, int step, const std::str
             case CaseType::SIDE_BY_SIDE: return "two_circles";
             case CaseType::ROTATING_CYLINDER: return "circle";
             case CaseType::URBAN_CITYGRID: return "citygrid";
+            case CaseType::CUSTOM_GEOMETRY: return "custom";
             default: return "unknown";
         }
     })(g_case) << "\"";
@@ -1203,6 +1213,27 @@ inline void save_json_frame(const LBMCapabilities& sys, int step, const std::str
             out << "]";
             break;
         }
+        case CaseType::CUSTOM_GEOMETRY: {
+            // Custom geometry: emit bounding box of all obstacle nodes for overlay
+            double xmin = NX, xmax = 0, ymin = NY, ymax = 0;
+            bool found = false;
+            for (int y = 0; y < NY; ++y) {
+                for (int x = 0; x < NX; ++x) {
+                    if (sys.obstacle[node_index(x, y)]) {
+                        xmin = std::min(xmin, static_cast<double>(x));
+                        xmax = std::max(xmax, static_cast<double>(x));
+                        ymin = std::min(ymin, static_cast<double>(y));
+                        ymax = std::max(ymax, static_cast<double>(y));
+                        found = true;
+                    }
+                }
+            }
+            if (found) {
+                out << ",\"rectangles\":[{\"x0\":" << xmin << ",\"y0\":" << ymin
+                    << ",\"w\":" << (xmax - xmin + 1) << ",\"h\":" << (ymax - ymin + 1) << "}]";
+            }
+            break;
+        }
         default:
             break;
     }
@@ -1218,8 +1249,8 @@ inline void save_json_frame(const LBMCapabilities& sys, int step, const std::str
 // 24-byte header + 5 float32 channels (u, v, p, omega, obstacle)
 // ------------------------------------------------------------------
 inline void save_binary_frame(const LBMCapabilities& sys, int step, const std::string& output_dir) {
-    int target_width = 500;
-    int ds = std::max(1, NX / target_width);        // downsample to ~500px width (full-res for small grids)
+    int target_width = 800;
+    int ds = std::max(1, NX / target_width);        // downsample to ~800px width (full-res for small grids)
     int nx_ds = (NX + ds - 1) / ds;                // ceil division
     int ny_ds = (NY + ds - 1) / ds;
 

@@ -584,6 +584,7 @@ canvas {
   background: var(--bg-canvas);
   border: 1px solid var(--border);
   overflow: hidden;
+  position: relative;
 }
 
 .editor-canvas-container canvas {
@@ -796,12 +797,19 @@ canvas {
   border-color: var(--accent);
 }
 
-/* NACA Parameter Panel */
+/* NACA Parameter Panel (overlay on canvas) */
 .naca-params {
-  background: var(--bg-secondary);
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 220px;
+  z-index: 20;
+  background: rgba(45, 45, 48, 0.92);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px;
+  border-radius: 4px;
+  padding: 10px 12px;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 
 .naca-header {
@@ -809,6 +817,7 @@ canvas {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 10px;
+  padding-right: 16px;
 }
 
 .naca-code {
@@ -816,6 +825,23 @@ canvas {
   font-size: 0.875rem;
   color: var(--accent);
   font-weight: 600;
+}
+
+.naca-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 2px 4px;
+  line-height: 1;
+}
+
+.naca-close:hover {
+  color: var(--text-primary);
 }
 
 .naca-params .form-group {
@@ -1022,7 +1048,7 @@ canvas {
   user-select: none;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  min-height: 100%;
 }
 
 /* -- Collapsible sections ---------------------------------------------- */

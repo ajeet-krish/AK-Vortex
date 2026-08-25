@@ -49,10 +49,12 @@ vec3 rdbu(float t) {
 
 void main() {
     vec2 cellSize = 1.0 / u_gridSize;
-    // Flip Y so that v_uv.y=0 (screen bottom) maps to the LAST data row
-    // (top of the solver domain, which is stored first in the binary frame).
-    // This matches Python's imshow(origin='lower') convention.
-    vec2 cell = (floor(vec2(v_uv.x, 1.0 - v_uv.y) * u_gridSize) + 0.5) * cellSize;
+    // Data is stored Y-UP: row 0 = bottom wall, row NY-1 = top wall.
+    // With UNPACK_FLIP_Y_WEBGL=false (set in FrameCache.uploadAll), the first
+    // data row maps to texture v=0.  The fullscreen quad has v_uv.y=0 at the
+    // screen bottom, so sampling v_uv.y directly places the bottom wall at the
+    // screen bottom, matching Python's imshow(origin='lower') convention.
+    vec2 cell = (floor(vec2(v_uv.x, v_uv.y) * u_gridSize) + 0.5) * cellSize;
 
     // Sample all channels from the array texture
     // Channel offsets: u=0, v=1, p=2, omega=3, obstacle=4

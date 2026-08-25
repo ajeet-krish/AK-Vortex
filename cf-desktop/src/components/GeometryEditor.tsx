@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { naca4Airfoil, transformPoints, shapesOverlap } from '../utils/naca';
+import type { MeshShape } from '../types';
 
 interface Point {
     x: number;
@@ -28,6 +29,8 @@ interface GeometryEditorProps {
     externalShapes?: Shape[];
     /** External selected shape ID from parent. */
     externalSelectedId?: string | null;
+    /** Mesh topology for overlay visualization. */
+    meshShape?: MeshShape;
 }
 
 type DrawTool = 'circle' | 'rectangle' | 'polygon' | 'naca' | 'move';
@@ -68,7 +71,7 @@ function nextShapeName(type: string, shapes: Shape[]): string {
     return `${label} ${count}`;
 }
 
-export default function GeometryEditor({ nx, ny, onGeometryChange, onSelectionChange, externalShapes, externalSelectedId }: GeometryEditorProps) {
+export default function GeometryEditor({ nx, ny, onGeometryChange, onSelectionChange, externalShapes, externalSelectedId, meshShape }: GeometryEditorProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [shapes, setShapes] = useState<Shape[]>([]);
     const [activeTool, setActiveTool] = useState<DrawTool>('circle');
@@ -383,6 +386,98 @@ export default function GeometryEditor({ nx, ny, onGeometryChange, onSelectionCh
         ctx.lineWidth = 2;
         ctx.strokeRect(offsetX, offsetY, nx * scale, ny * scale);
 
+        // Draw mesh topology overlay (under shapes)
+        if (meshShape === 'o_grid') {
+            const circles = shapes.filter((s) => s.type === 'circle' && s.radius !== undefined);
+            if (circles.length > 0) {
+                ctx.strokeStyle = 'rgba(240, 136, 62, 0.35)';
+                ctx.lineWidth = 1;
+                for (const shape of circles) {
+                    const r = shape.radius!;
+                    const { px: cx, py: cy } = gridToCanvas(shape.x, shape.y, w, h);
+                    // Concentric rings
+                    for (let k = 1; k <= 6; k++) {
+                        const ringR = r * (1 + k * 0.5);
+                        if (ringR * scale > Math.max(w, h)) break;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, ringR * scale, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                    // Radial spokes
+                    for (let i = 0; i < 8; i++) {
+                        const angle = (i / 8) * Math.PI * 2;
+                        const outerR = r * (1 + 6 * 0.5);
+                        const clampR = Math.min(outerR, Math.max(w, h) / scale);
+                        ctx.beginPath();
+                        ctx.moveTo(cx, cy);
+                        ctx.lineTo(cx + Math.cos(angle) * clampR * scale, cy + Math.sin(angle) * clampR * scale);
+                        ctx.stroke();
+                    }
+                }
+                // Legend label
+                ctx.fillStyle = 'rgba(240, 136, 62, 0.8)';
+                ctx.font = '11px sans-serif';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'top';
+                ctx.fillText('O-grid topology', offsetX + 8, offsetY + 8);
+            }
+        } else if (meshShape === 'c_grid') {
+            const polygons = shapes.filter((s) => s.type === 'polygon' && s.points && s.points.length >= 3);
+            if (polygons.length > 0) {
+                ctx.strokeStyle = 'rgba(240, 136, 62, 0.35)';
+                ctx.lineWidth = 1;
+                for (const shape of polygons) {
+                    const pts = shape.points!;
+                    // Compute centroid
+                    let centroidX = 0, centroidY = 0;
+                    for (const pt of pts) { centroidX += pt.x; centroidY += pt.y; }
+                    centroidX /= pts.length;
+                    centroidY /= pts.length;
+                    // Scaled-up polygon outlines (C-shaped wrap)
+                    for (let k = 1; k <= 5; k++) {
+                        const factor = 1 + k * 0.15;
+                        ctx.beginPath();
+                        const first = pts[0];
+                        const sx = centroidX + (first.x - centroidX) * factor;
+                        const sy = centroidY + (first.y - centroidY) * factor;
+                        const firstCanvas = gridToCanvas(sx, sy, w, h);
+                        ctx.moveTo(firstCanvas.px, firstCanvas.py);
+                        for (let i = 1; i < pts.length; i++) {
+                            const px2 = centroidX + (pts[i].x - centroidX) * factor;
+                            const py2 = centroidY + (pts[i].y - centroidY) * factor;
+                            const c = gridToCanvas(px2, py2, w, h);
+                            ctx.lineTo(c.px, c.py);
+                        }
+                        ctx.closePath();
+                        ctx.stroke();
+                    }
+                    // Wake lines from trailing edge (rightmost point)
+                    let maxX = -Infinity, trailY = 0;
+                    for (const pt of pts) {
+                        if (pt.x > maxX) { maxX = pt.x; trailY = pt.y; }
+                    }
+                    const wakeLen = nx * 0.3;
+                    const trailCanvas = gridToCanvas(maxX, trailY, w, h);
+                    for (const angleDeg of [-5, 0, 5]) {
+                        const rad = (angleDeg * Math.PI) / 180;
+                        const endX = maxX + wakeLen * Math.cos(rad);
+                        const endY = trailY + wakeLen * Math.sin(rad);
+                        const endCanvas = gridToCanvas(endX, endY, w, h);
+                        ctx.beginPath();
+                        ctx.moveTo(trailCanvas.px, trailCanvas.py);
+                        ctx.lineTo(endCanvas.px, endCanvas.py);
+                        ctx.stroke();
+                    }
+                }
+                // Legend label
+                ctx.fillStyle = 'rgba(240, 136, 62, 0.8)';
+                ctx.font = '11px sans-serif';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'top';
+                ctx.fillText('C-grid topology', offsetX + 8, offsetY + 8);
+            }
+        }
+
         // Draw placed shapes
         for (const shape of shapes) {
             const isSelected = shape.id === selectedId;
@@ -514,7 +609,7 @@ export default function GeometryEditor({ nx, ny, onGeometryChange, onSelectionCh
         ctx.font = '14px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('Flow ->', offsetX + nx * scale * 0.15, offsetY - 10);
-    }, [shapes, selectedId, isDrawing, drawStart, drawCurrent, activeTool, polygonPoints, nx, ny, gridToCanvas, getResizeHandles]);
+    }, [shapes, selectedId, isDrawing, drawStart, drawCurrent, activeTool, polygonPoints, nx, ny, gridToCanvas, getResizeHandles, meshShape]);
 
     useEffect(() => {
         draw();
@@ -942,69 +1037,6 @@ export default function GeometryEditor({ nx, ny, onGeometryChange, onSelectionCh
                 </div>
             </div>
 
-            {activeTool === 'naca' && (
-                <div className="naca-params">
-                    <div className="naca-header">
-                        <span className="naca-code">NACA {nacaCode}</span>
-                    </div>
-                    <div className="form-group">
-                        <label>Max Camber (m): {nacaM.toFixed(2)}</label>
-                        <input
-                            type="range"
-                            min="0"
-                            max="0.09"
-                            step="0.01"
-                            value={nacaM}
-                            onChange={(e) => setNacaM(+e.target.value)}
-                        />
-                    </div>
-                    <div className="form-group">
-                        <label>Camber Position (p): {nacaP.toFixed(1)}</label>
-                        <input
-                            type="range"
-                            min="0"
-                            max="0.9"
-                            step="0.1"
-                            value={nacaP}
-                            onChange={(e) => setNacaP(+e.target.value)}
-                        />
-                    </div>
-                    <div className="form-group">
-                        <label>Max Thickness (t): {(nacaT * 100).toFixed(0)}%</label>
-                        <input
-                            type="range"
-                            min="0.01"
-                            max="0.40"
-                            step="0.01"
-                            value={nacaT}
-                            onChange={(e) => setNacaT(+e.target.value)}
-                        />
-                    </div>
-                    <div className="form-group">
-                        <label>Chord Length: {nacaChord}</label>
-                        <input
-                            type="range"
-                            min="20"
-                            max="200"
-                            step="5"
-                            value={nacaChord}
-                            onChange={(e) => setNacaChord(+e.target.value)}
-                        />
-                    </div>
-                    <div className="form-group">
-                        <label>Rotation: {nacaRotation}deg</label>
-                        <input
-                            type="range"
-                            min="-90"
-                            max="90"
-                            step="5"
-                            value={nacaRotation}
-                            onChange={(e) => setNacaRotation(+e.target.value)}
-                        />
-                    </div>
-                </div>
-            )}
-
             <div className="editor-canvas-container">
                 <canvas
                     ref={canvasRef}
@@ -1014,6 +1046,75 @@ export default function GeometryEditor({ nx, ny, onGeometryChange, onSelectionCh
                     onContextMenu={handleCanvasContextMenu}
                     style={{ cursor: cursorStyle }}
                 />
+                {activeTool === 'naca' && (
+                    <div className="naca-params">
+                        <button
+                            className="naca-close"
+                            onClick={() => setActiveTool('move')}
+                            title="Close"
+                        >
+                            x
+                        </button>
+                        <div className="naca-header">
+                            <span className="naca-code">NACA {nacaCode}</span>
+                        </div>
+                        <div className="form-group">
+                            <label>Max Camber (m): {nacaM.toFixed(2)}</label>
+                            <input
+                                type="range"
+                                min="0"
+                                max="0.09"
+                                step="0.01"
+                                value={nacaM}
+                                onChange={(e) => setNacaM(+e.target.value)}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label>Camber Position (p): {nacaP.toFixed(1)}</label>
+                            <input
+                                type="range"
+                                min="0"
+                                max="0.9"
+                                step="0.1"
+                                value={nacaP}
+                                onChange={(e) => setNacaP(+e.target.value)}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label>Max Thickness (t): {(nacaT * 100).toFixed(0)}%</label>
+                            <input
+                                type="range"
+                                min="0.01"
+                                max="0.40"
+                                step="0.01"
+                                value={nacaT}
+                                onChange={(e) => setNacaT(+e.target.value)}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label>Chord Length: {nacaChord}</label>
+                            <input
+                                type="range"
+                                min="20"
+                                max="200"
+                                step="5"
+                                value={nacaChord}
+                                onChange={(e) => setNacaChord(+e.target.value)}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label>Rotation: {nacaRotation}deg</label>
+                            <input
+                                type="range"
+                                min="-90"
+                                max="90"
+                                step="5"
+                                value={nacaRotation}
+                                onChange={(e) => setNacaRotation(+e.target.value)}
+                            />
+                        </div>
+                    </div>
+                )}
                 {renamingId && (() => {
                     const shape = shapes.find((s) => s.id === renamingId);
                     if (!shape) return null;

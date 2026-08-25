@@ -514,6 +514,7 @@ function App() {
                   onSelectionChange={setSelectedShapeId}
                   externalShapes={shapes}
                   externalSelectedId={selectedShapeId}
+                  meshShape={sim.gridConfig.meshShape}
                 />
               </div>
             ) : (

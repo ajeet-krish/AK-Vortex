@@ -518,8 +518,8 @@ int lbm_solve_geometry(
     NX = nx;
     NY = ny;
 
-    // Use CYLINDER case type (flow-through domain, no walls)
-    g_case = CaseType::CYLINDER;
+    // Use CUSTOM_GEOMETRY case type (no-slip walls at top/bottom, inflow/outflow at sides)
+    g_case = CaseType::CUSTOM_GEOMETRY;
 
     // Compute characteristic length from obstacle bounding box
     // Default to 60 if geometry is empty

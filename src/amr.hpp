@@ -474,7 +474,7 @@ struct AMRGrid {
             int TNX = blk.total_nx();
             int TNY = blk.total_ny();
             std::fill(blk.f_next.begin(), blk.f_next.end(), 0.0);
-            bool periodic_y = (g_case != CaseType::CAVITY);
+            bool periodic_y = (g_case != CaseType::CAVITY && g_case != CaseType::CUSTOM_GEOMETRY);
             bool use_bouzidi = blk.bb_geom.is_valid() && is_base;
 
             for (int y = 0; y < blk.ny; ++y) {
