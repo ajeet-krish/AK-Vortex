@@ -52,6 +52,21 @@ target_include_directories(LBM_AMR PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(LBM_AMR PRIVATE OpenMP::OpenMP_CXX)
 
 # ------------------------------------------------------------------
+# Compressible flow validation cases
+# ------------------------------------------------------------------
+add_executable(SodShockTube src/sod_shock_tube.cpp src/lbm.hpp src/lbm_types.hpp src/compressible.hpp src/eos.hpp)
+target_include_directories(SodShockTube PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(SodShockTube PRIVATE OpenMP::OpenMP_CXX)
+
+add_executable(CompressibleCavity src/compressible_cavity.cpp src/lbm.hpp src/lbm_types.hpp src/compressible.hpp src/eos.hpp)
+target_include_directories(CompressibleCavity PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(CompressibleCavity PRIVATE OpenMP::OpenMP_CXX)
+
+add_executable(CompressibleCouette src/compressible_couette.cpp src/lbm.hpp src/lbm_types.hpp src/compressible.hpp src/eos.hpp)
+target_include_directories(CompressibleCouette PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(CompressibleCouette PRIVATE OpenMP::OpenMP_CXX)
+
+# ------------------------------------------------------------------
 # Unit tests (Google Test)
 # ------------------------------------------------------------------
 include(FetchContent)
@@ -70,6 +85,10 @@ target_link_libraries(LBM_Tests PRIVATE GTest::gtest_main OpenMP::OpenMP_CXX)
 add_executable(BodyFittedGrid_Tests src/body_fitted_grid_test.cpp src/body_fitted_grid.hpp src/geometry.hpp src/lbm_types.hpp)
 target_include_directories(BodyFittedGrid_Tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(BodyFittedGrid_Tests PRIVATE GTest::gtest_main OpenMP::OpenMP_CXX)
+
+add_executable(Compressible_Tests src/compressible_test.cpp src/compressible.hpp src/eos.hpp src/lbm_types.hpp)
+target_include_directories(Compressible_Tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(Compressible_Tests PRIVATE GTest::gtest_main OpenMP::OpenMP_CXX)
 
 # ------------------------------------------------------------------
 # Custom targets
@@ -107,6 +126,8 @@ add_library(lbm_solver_shared SHARED
     src/wall_functions.hpp
     src/scalar_transport.hpp
     src/body_fitted_grid.hpp
+    src/eos.hpp
+    src/compressible.hpp
 )
 target_include_directories(lbm_solver_shared PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(lbm_solver_shared PRIVATE OpenMP::OpenMP_CXX)

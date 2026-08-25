@@ -23,6 +23,21 @@ int lbm_solve_geometry(
     const char* mesh_shape  // "cartesian" (default/NULL), "c_grid", "o_grid"
 );
 
+// Compressible flow solver using HDDF (Hybrid Double Distribution Function).
+// Two coupled D2Q9 distributions: f_i (momentum) + g_i (total energy).
+// mach: target Mach number (0.1 - 0.4, D2Q9 limit)
+// gamma: ratio of specific heats (1.4 for air)
+// t_ref: reference temperature (lattice units, typically 1.0)
+int lbm_solve_compressible(
+    int nx, int ny,
+    double re, double u_inflow,
+    double mach, double gamma, double t_ref,
+    int max_steps, int save_interval,
+    const char* output_dir,
+    const char* geometry_json,
+    const char* mesh_shape
+);
+
 int lbm_write_vtk(
     const char* source_dir,
     int step,

@@ -14,7 +14,7 @@ import type { FrameData, FrameBatchData } from '../../types';
 
 export interface BuildLayersConfig {
   frameData: FrameData;
-  field: 'velocity' | 'pressure' | 'vorticity';
+  field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
   showQuiver: boolean;
   showObstacles: boolean;
   colorRange: { min: number; max: number };

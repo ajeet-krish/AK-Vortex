@@ -6,10 +6,10 @@ import { sampleColormap } from '../utils/colormap';
 import type { FrameData } from '../types';
 
 export interface FallbackRenderConfig {
-  field: 'velocity' | 'pressure' | 'vorticity';
+  field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
   showObstacles: boolean;
   colorRange: { min: number; max: number };
-  cmap: 'jet' | 'coolwarm' | 'rdbu';
+  cmap: 'jet' | 'coolwarm' | 'rdbu' | 'viridis' | 'hot';
 }
 
 /**
@@ -107,6 +107,12 @@ export class FallbackRenderer {
         break;
       case 'vorticity':
         fieldData = frameData.omega;
+        break;
+      case 'mach':
+        fieldData = frameData.mach;
+        break;
+      case 'temperature':
+        fieldData = frameData.temperature;
         break;
       default:
         fieldData = frameData.velocity;

@@ -16,7 +16,7 @@ import type { FrameData, FrameBatchData, ProbeInfo } from '../types';
 
 interface DeckGLFlowCanvasProps {
   frameData: FrameData;
-  field: 'velocity' | 'pressure' | 'vorticity';
+  field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
   showQuiver: boolean;
   canvasSize: { width: number; height: number };
   colorRange?: { min: number; max: number } | null;

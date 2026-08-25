@@ -23,3 +23,10 @@ pinn/.venv/
 *.onnx
 *.pt
 *.npz
+
+# Compiled test binaries (build artifacts in project root)
+test_binary_frame
+test_c_api
+
+# graphify cache
+graphify-out/

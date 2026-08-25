@@ -552,7 +552,7 @@ function App() {
                   <ColorScaleBar
                     min={viz.colorRange.min}
                     max={viz.colorRange.max}
-                    cmap={viz.field === 'vorticity' ? 'rdbu' : viz.field === 'pressure' ? 'coolwarm' : 'jet'}
+                    cmap={viz.field === 'vorticity' ? 'rdbu' : viz.field === 'pressure' ? 'coolwarm' : viz.field === 'temperature' ? 'hot' : 'jet'}
                   />
                 </div>
               </div>

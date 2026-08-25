@@ -54,6 +54,10 @@ export function useSimulation(shapes: Shape[]): SimulationState {
         maxSteps: 30000,
         saveInterval: 1000,
         caseType: 'custom',
+        isCompressible: false,
+        mach: 0.3,
+        gamma: 1.4,
+        TRef: 1.0,
     });
 
     const [gridConfig, setGridConfig] = useState<GridConfig>(
@@ -106,6 +110,12 @@ export function useSimulation(shapes: Shape[]): SimulationState {
             const p = batchFrames.layers.subarray(base + 2 * n, base + 3 * n);
             const omega = batchFrames.layers.subarray(base + 3 * n, base + 4 * n);
             const obstacle = batchFrames.layers.subarray(base + 4 * n, base + 5 * n);
+            const mach = batchFrames.nChannels >= 7
+                ? batchFrames.layers.subarray(base + 5 * n, base + 6 * n)
+                : new Float32Array(n);
+            const temperature = batchFrames.nChannels >= 7
+                ? batchFrames.layers.subarray(base + 6 * n, base + 7 * n)
+                : new Float32Array(n);
             const velocity = new Float32Array(n);
             for (let k = 0; k < n; k++) {
                 velocity[k] = Math.sqrt(u[k] * u[k] + v[k] * v[k]);
@@ -123,6 +133,8 @@ export function useSimulation(shapes: Shape[]): SimulationState {
                     p: new Float32Array(p),
                     omega: new Float32Array(omega),
                     obstacle: new Float32Array(obstacle),
+                    mach: new Float32Array(mach),
+                    temperature: new Float32Array(temperature),
                 });
             }
             return () => { cancelled = true; };
@@ -342,7 +354,33 @@ export function useSimulation(shapes: Shape[]): SimulationState {
             await invoke('reset_solver');
 
             let dir: string;
-            if (config.caseType === 'custom') {
+            if (config.isCompressible) {
+                const geometryJson = JSON.stringify(
+                    shapes.map((s) => {
+                        if (s.type === 'circle') {
+                            return { type: 'circle', x: s.x, y: s.y, radius: s.radius };
+                        } else if (s.type === 'rectangle') {
+                            return { type: 'rectangle', x: s.x, y: s.y, width: s.width, height: s.height };
+                        } else {
+                            return { type: 'polygon', points: s.points?.map((p) => [p.x, p.y]) || [] };
+                        }
+                    })
+                );
+                setSimProgress({ step: 0, total: config.maxSteps, status: 'Starting compressible solver...' });
+                dir = await invoke<string>('run_compressible_simulation', {
+                    nx: config.nx,
+                    ny: config.ny,
+                    re: config.re,
+                    uInflow: config.uInflow,
+                    mach: config.mach,
+                    gamma: config.gamma,
+                    tRef: config.TRef,
+                    maxSteps: config.maxSteps,
+                    saveInterval: config.saveInterval,
+                    geometryJson,
+                    meshShape: gridConfig.meshShape,
+                });
+            } else if (config.caseType === 'custom') {
                 const geometryJson = JSON.stringify(
                     shapes.map((s) => {
                         if (s.type === 'circle') {

@@ -1,4 +1,4 @@
-export type ColormapName = 'jet' | 'coolwarm' | 'rdbu' | 'viridis';
+export type ColormapName = 'jet' | 'coolwarm' | 'rdbu' | 'viridis' | 'hot';
 
 function generateJet(n: number): Uint8Array {
   const data = new Uint8Array(n * 4);
@@ -104,6 +104,33 @@ function generateViridis(n: number): Uint8Array {
   return data;
 }
 
+function generateHot(n: number): Uint8Array {
+  const data = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    const idx = i * 4;
+    // Hot colormap: black -> red -> yellow -> white
+    if (t < 0.33) {
+      const s = t / 0.33;
+      data[idx] = Math.round(255 * s);
+      data[idx + 1] = 0;
+      data[idx + 2] = 0;
+    } else if (t < 0.66) {
+      const s = (t - 0.33) / 0.33;
+      data[idx] = 255;
+      data[idx + 1] = Math.round(255 * s);
+      data[idx + 2] = 0;
+    } else {
+      const s = (t - 0.66) / 0.34;
+      data[idx] = 255;
+      data[idx + 1] = 255;
+      data[idx + 2] = Math.round(255 * s);
+    }
+    data[idx + 3] = 255;
+  }
+  return data;
+}
+
 export class ColormapTexture {
   private gl: WebGL2RenderingContext;
   private texture: WebGLTexture;
@@ -125,6 +152,7 @@ export class ColormapTexture {
       case 'coolwarm': data = generateCoolwarm(n); break;
       case 'rdbu': data = generateRdBu(n); break;
       case 'viridis': data = generateViridis(n); break;
+      case 'hot': data = generateHot(n); break;
       default: data = generateJet(n); break;
     }
 

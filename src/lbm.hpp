@@ -5,6 +5,7 @@
 #include "ibm.hpp"
 #include "wall_functions.hpp"
 #include "scalar_transport.hpp"
+#include "compressible.hpp"
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -369,8 +370,31 @@ inline void execute_time_step(LBMCapabilities& sys, double tau, double u_inflow)
     double Fscale = (sys.body_force_x != 0.0)
         ? (1.0 - 1.0 / (2.0 * tau)) * 3.0 * sys.body_force_x : 0.0;
 
-    // --- Collision (+ body force fused + LES) ---
-    if (g_collision == CollisionType::MRT) {
+    // --- Compressible collision (HDDF: MRT on f_i + SRT on g_i) ---
+    if (sys.use_compressible) {
+        IdealGasEOS eos(g_gamma, g_R_gas);
+        double tau_g = 0.5 + g_Pr * (tau - 0.5);  // thermal relaxation from Prandtl
+        #pragma omp parallel for collapse(2)
+        for (int y = 0; y < NY; ++y) {
+            for (int x = 0; x < NX; ++x) {
+                int node_idx = node_index(x, y);
+                if (sys.obstacle[node_idx]) continue;
+                double* f_node = &sys.f[node_idx * 9];
+                double* g_node = &sys.g_energy[node_idx * 9];
+                double rho, u, v, T, E, p;
+                compute_macros_compressible(f_node, g_node, eos,
+                                            rho, u, v, T, E, p);
+                compressible_mrt_collide(f_node, g_node, rho, u, v, T, E, p,
+                                         MRTParams::from_tau(tau), tau, tau_g, eos);
+                apply_positivity_limiter(f_node, g_node, eos,
+                                         rho, u, v, T, E, p);
+                // Store computed fields for output
+                sys.mach_field[node_idx] = eos.mach_number(u, v, T);
+                sys.temp_field[node_idx] = T;
+            }
+        }
+    // --- Incompressible collision (+ body force fused + LES) ---
+    } else if (g_collision == CollisionType::MRT) {
         MRTParams mrt = MRTParams::from_tau(tau);
         double cs_sq = g_use_les ? (g_cs * g_cs) : 0.0;
         // Compute wall distance for Van Driest damping (only if LES enabled)
@@ -475,6 +499,10 @@ inline void execute_time_step(LBMCapabilities& sys, double tau, double u_inflow)
     if (sys.use_thermal) {
         #pragma omp parallel for
         for (int n = 0; n < NX * NY * 5; ++n) sys.g_thermal_next[n] = 0.0;
+    }
+    if (sys.use_compressible) {
+        #pragma omp parallel for
+        for (int n = 0; n < NX * NY * 9; ++n) sys.g_energy_next[n] = 0.0;
     }
 
     // --- Streaming (g_case hoisted outside direction loop) ---
@@ -669,6 +697,86 @@ inline void execute_time_step(LBMCapabilities& sys, double tau, double u_inflow)
         }
     }
 
+    // --- Compressible energy streaming (HDDF: g_energy) ---
+    // Fix 2: isothermal bounce-back at obstacle (wall) nodes using wall temperature.
+    // Domain boundaries keep adiabatic bounce-back (original behavior) because
+    // they may be open boundaries (inlet/outlet) where T != T_ref.
+    // Fix 1: re-initialize obstacle node g_energy after streaming swap.
+    if (sys.use_compressible) {
+        IdealGasEOS eos_g(g_gamma, g_R_gas);
+        double T_w = g_T_ref;
+        #pragma omp parallel for collapse(2)
+        for (int y = 0; y < NY; ++y) {
+            for (int x = 0; x < NX; ++x) {
+                int node_idx = node_index(x, y);
+                if (sys.obstacle[node_idx]) continue;
+                double* g_node = &sys.g_energy[node_idx * 9];
+                // Read post-streaming momentum for density at this fluid node
+                double* f_node = &sys.f[node_idx * 9];
+                double rho_f, u_f, v_f;
+                compute_macros(f_node, rho_f, u_f, v_f);
+                // Wall equilibrium: u=0, T=T_ref, rho=local fluid density
+                double E_w = eos_g.total_energy(rho_f, 0.0, 0.0, T_w);
+                for (int i = 0; i < 9; ++i) {
+                    int next_x = x + cx[i];
+                    int next_y = y + cy[i];
+                    if (next_y < 0) next_y += NY;
+                    if (next_y >= NY) next_y -= NY;
+                    if (next_x < 0 || next_x >= NX || next_y < 0 || next_y >= NY) {
+                        // Domain boundary: adiabatic bounce-back (preserve local energy)
+                        // Fix 3 (applied later) will set proper inlet/outlet g_energy
+                        sys.g_energy_next[node_idx * 9 + bounce_back[i]] = g_node[i];
+                    } else {
+                        int target_node = node_index(next_x, next_y);
+                        if (sys.obstacle[target_node]) {
+                            // Solid wall: isothermal bounce-back for energy (Fix 2)
+                            int bb = bounce_back[i];
+                            sys.g_energy_next[node_idx * 9 + bb] = compute_energy_equilibrium(
+                                bb, rho_f, E_w, 0.0, 0.0);
+                        } else {
+                            sys.g_energy_next[target_node * 9 + i] = g_node[i];
+                        }
+                    }
+                }
+            }
+        }
+        sys.g_energy.swap(sys.g_energy_next);
+
+        // Fix 1: Re-initialize obstacle node g_energy after streaming swap.
+        // After the swap, obstacle nodes contain zero values (from zeroed
+        // g_energy_next). We re-initialize using the LOCAL fluid density from
+        // the nearest fluid neighbor, not rho=1.0, to avoid pressure
+        // discontinuities at walls.
+        #pragma omp parallel for collapse(2)
+        for (int y = 0; y < NY; ++y) {
+            for (int x = 0; x < NX; ++x) {
+                int idx = node_index(x, y);
+                if (!sys.obstacle[idx]) continue;
+                // Find nearest fluid neighbor to get local density
+                double rho_local = 1.0;
+                int dx4[4] = {-1, 1, 0, 0};
+                int dy4[4] = {0, 0, -1, 1};
+                for (int k = 0; k < 4; ++k) {
+                    int nx = x + dx4[k];
+                    int ny = y + dy4[k];
+                    if (nx >= 0 && nx < NX && ny >= 0 && ny < NY) {
+                        int nidx = node_index(nx, ny);
+                        if (!sys.obstacle[nidx]) {
+                            double r, uf, vf;
+                            compute_macros(&sys.f[nidx * 9], r, uf, vf);
+                            if (r > 1e-10) { rho_local = r; break; }
+                        }
+                    }
+                }
+                double* g_node = &sys.g_energy[idx * 9];
+                double E_eq = eos_g.total_energy(rho_local, 0.0, 0.0, T_w);
+                for (int i = 0; i < 9; ++i) {
+                    g_node[i] = compute_energy_equilibrium(i, rho_local, E_eq, 0.0, 0.0);
+                }
+            }
+        }
+    }
+
     // --- Passive scalar transport (ONE-WAY coupling: flow carries scalar) ---
     if (g_scalar.enabled) {
         // Compute macroscopic velocity for scalar transport
@@ -729,6 +837,94 @@ inline void execute_time_step(LBMCapabilities& sys, double tau, double u_inflow)
     } else {
         enforce_inflow(sys, u_inflow);
         enforce_outflow(sys);
+    }
+
+    // --- Fix 3: Compressible g_energy boundary condition enforcement ---
+    // After momentum BCs, enforce consistent g_energy at boundary nodes.
+    // The momentum BCs (Zou-He, extrapolation) set f_i but do NOT touch g_energy.
+    // Without this enforcement, g_energy at boundary nodes carries stale
+    // streaming values that are inconsistent with the momentum BCs, causing
+    // temperature/density drift that grows and triggers divergence.
+    if (sys.use_compressible) {
+        IdealGasEOS eos_bc(g_gamma, g_R_gas);
+
+        if (g_case == CaseType::CAVITY) {
+            // CAVITY: isothermal walls at T_ref on all 4 sides.
+            // Enforce isothermal g_energy at wall-adjacent fluid nodes.
+            double rho_ref = 1.0;
+            double E_wall = eos_bc.total_energy(rho_ref, 0.0, 0.0, g_T_ref);
+            #pragma omp parallel for collapse(2)
+            for (int y = 0; y < NY; ++y) {
+                for (int x = 0; x < NX; ++x) {
+                    int idx = node_index(x, y);
+                    if (sys.obstacle[idx]) continue;
+                    // Check if this fluid node is adjacent to any wall
+                    bool adj_to_wall = false;
+                    int dx4[4] = {-1, 1, 0, 0};
+                    int dy4[4] = {0, 0, -1, 1};
+                    for (int d = 0; d < 4; ++d) {
+                        int nx = x + dx4[d];
+                        int ny = y + dy4[d];
+                        if (nx < 0 || nx >= NX || ny < 0 || ny >= NY ||
+                            sys.obstacle[node_index(nx, ny)]) {
+                            adj_to_wall = true;
+                            break;
+                        }
+                    }
+                    if (adj_to_wall) {
+                        double* g_node = &sys.g_energy[idx * 9];
+                        for (int i = 0; i < 9; ++i) {
+                            g_node[i] = compute_energy_equilibrium(
+                                i, rho_ref, E_wall, 0.0, 0.0);
+                        }
+                    }
+                }
+            }
+            // Enforce lid g_energy at y=NY-1: equilibrium at (u_lid, 0, T_ref)
+            for (int x = 0; x < NX; ++x) {
+                int idx = node_index(x, NY - 1);
+                if (sys.obstacle[idx]) continue;
+                double* g_node = &sys.g_energy[idx * 9];
+                double* f_node = &sys.f[idx * 9];
+                double rho_lid, u_lid_v, v_lid_v;
+                compute_macros(f_node, rho_lid, u_lid_v, v_lid_v);
+                double E_lid = eos_bc.total_energy(rho_lid, u_inflow, 0.0, g_T_ref);
+                for (int i = 0; i < 9; ++i) {
+                    g_node[i] = compute_energy_equilibrium(
+                        i, rho_lid, E_lid, u_inflow, 0.0);
+                }
+                sys.temp_field[idx] = g_T_ref;
+            }
+        } else {
+            // Non-cavity cases: enforce g_energy at inlet/outlet boundaries.
+            // Inlet (x=0): set g_energy to equilibrium at local density,
+            //   prescribed velocity (from momentum BC), and T_ref.
+            // Outlet (x=NX-1): extrapolate g_energy from interior (x=NX-2).
+            for (int y = 0; y < NY; ++y) {
+                int idx = node_index(0, y);
+                double* g_node = &sys.g_energy[idx * 9];
+                double* f_node = &sys.f[idx * 9];
+                double rho_bc, u_bc, v_bc;
+                compute_macros(f_node, rho_bc, u_bc, v_bc);
+                double E_bc = eos_bc.total_energy(rho_bc, u_bc, v_bc, g_T_ref);
+                for (int i = 0; i < 9; ++i) {
+                    g_node[i] = compute_energy_equilibrium(
+                        i, rho_bc, E_bc, u_bc, v_bc);
+                }
+                sys.temp_field[idx] = g_T_ref;
+            }
+            for (int y = 0; y < NY; ++y) {
+                int idx = node_index(NX - 1, y);
+                int idx_in = node_index(NX - 2, y);
+                double* g_node = &sys.g_energy[idx * 9];
+                const double* g_in = &sys.g_energy[idx_in * 9];
+                for (int i = 0; i < 9; ++i) {
+                    g_node[i] = g_in[i];
+                }
+                sys.temp_field[idx] = sys.temp_field[idx_in];
+                sys.mach_field[idx] = sys.mach_field[idx_in];
+            }
+        }
     }
 
     // --- Force extraction (all non-cavity cases) ---
@@ -893,6 +1089,38 @@ inline void save_json_frame(const LBMCapabilities& sys, int step, const std::str
         out << obst_arr[i];
     }
 
+    // Compressible output: temperature and Mach number fields
+    if (sys.use_compressible) {
+        out << "],\"temperature\":[";
+        for (int j = 0; j < ny_ds; ++j) {
+            for (int i = 0; i < nx_ds; ++i) {
+                int idx2 = j * nx_ds + i;
+                if (idx2 > 0) out << ",";
+                int x = i * ds;
+                int y = j * ds;
+                if (x >= NX || y >= NY || sys.obstacle[node_index(x, y)]) {
+                    out << "null";
+                } else {
+                    out << sys.temp_field[node_index(x, y)];
+                }
+            }
+        }
+        out << "],\"mach\":[";
+        for (int j = 0; j < ny_ds; ++j) {
+            for (int i = 0; i < nx_ds; ++i) {
+                int idx2 = j * nx_ds + i;
+                if (idx2 > 0) out << ",";
+                int x = i * ds;
+                int y = j * ds;
+                if (x >= NX || y >= NY || sys.obstacle[node_index(x, y)]) {
+                    out << "null";
+                } else {
+                    out << sys.mach_field[node_index(x, y)];
+                }
+            }
+        }
+    }
+
     // Write obstacle geometry metadata for vector-geometry overlay
     out << "],\"obstacle_meta\":{";
     out << "\"type\":\"" << ([](CaseType c) -> std::string {
@@ -1010,7 +1238,7 @@ inline void save_binary_frame(const LBMCapabilities& sys, int step, const std::s
     uint32_t version = 1;
     uint32_t u_nx_ds = static_cast<uint32_t>(nx_ds);
     uint32_t u_ny_ds = static_cast<uint32_t>(ny_ds);
-    uint32_t n_channels = 5;       // u, v, p, omega, obstacle
+    uint32_t n_channels = sys.use_compressible ? 7 : 5;  // add mach + temperature for compressible
     uint32_t dtype_flag = 0;       // 0 = float32
     fwrite(&magic, sizeof(uint32_t), 1, fp);
     fwrite(&version, sizeof(uint32_t), 1, fp);
@@ -1089,6 +1317,28 @@ inline void save_binary_frame(const LBMCapabilities& sys, int step, const std::s
     fwrite(p_arr.data(), sizeof(float), n_ds, fp);
     fwrite(omega_arr.data(), sizeof(float), n_ds, fp);
     fwrite(obst_arr.data(), sizeof(float), n_ds, fp);
+
+    // Compressible channels: mach + temperature
+    if (sys.use_compressible) {
+        std::vector<float> mach_arr(n_ds, 0.0f);
+        std::vector<float> temp_arr(n_ds, 0.0f);
+        for (int j = 0; j < ny_ds; ++j) {
+            for (int i = 0; i < nx_ds; ++i) {
+                int idx = j * nx_ds + i;
+                int x = i * ds;
+                int y = j * ds;
+                if (x >= NX || y >= NY || sys.obstacle[node_index(x, y)]) {
+                    mach_arr[idx] = nan_val;
+                    temp_arr[idx] = nan_val;
+                } else {
+                    mach_arr[idx] = static_cast<float>(sys.mach_field[node_index(x, y)]);
+                    temp_arr[idx] = static_cast<float>(sys.temp_field[node_index(x, y)]);
+                }
+            }
+        }
+        fwrite(mach_arr.data(), sizeof(float), n_ds, fp);
+        fwrite(temp_arr.data(), sizeof(float), n_ds, fp);
+    }
 
     fclose(fp);
 }

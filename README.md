@@ -53,9 +53,10 @@ Render velocity magnitude, pressure, or vorticity fields in real time. Toggle st
 - **Mei/Filippova-Hanel Bounce-Back**: Unconditionally stable interpolated boundary treatment
 - **Block-Structured AMR**: Adaptive mesh refinement with prolongation and restriction operators
 - **Body-Fitted Grids**: C-grid (airfoils) and O-grid (cylinders) with coordinate transformations
+- **Compressible Flow (HDDF)**: Hybrid double distribution function with ideal gas EOS (in development)
 - **Divergence Detection**: Catches NaN/Inf early and reports clear errors instead of silent zero output
 - **Desktop Application**: Native cross-platform app with geometry editor and simulation control
-- **Production Quality**: 26 unit tests, GitHub Actions CI on Ubuntu + macOS
+- **Production Quality**: 44 unit tests, GitHub Actions CI on Ubuntu + macOS
 
 ---
 
@@ -97,11 +98,17 @@ src/
   ibm.hpp                Immersed boundary method
   wall_functions.hpp     Log-law wall functions
   scalar_transport.hpp   Passive scalar transport
+  eos.hpp                Ideal gas equation of state (compressible LBM)
+  compressible.hpp       HDDF: compressible equilibrium, energy, MRT+SRT collision
   solver_c_api.cpp/h     FFI layer for Tauri integration
   cavity.cpp             Reference case: lid-driven cavity
   step.cpp               Reference case: backward-facing step
   orifice_plate.cpp      Orifice plate (1p1h, 1p3h, 2p, 3p configs)
+  sod_shock_tube.cpp     Compressible shock tube (Sod 1979)
+  compressible_cavity.cpp    Compressible lid-driven cavity
+  compressible_couette.cpp   Compressible Couette flow
   lbm_test.cpp           Unit tests (12/12)
+  compressible_test.cpp  Compressible component tests (18/18)
   body_fitted_grid_test.cpp  Grid generation tests (14/14)
 ```
 
@@ -184,9 +191,10 @@ git clone https://github.com/ajeet-krish/AK-Vortex.git
 cd AK-Vortex
 cmake -B build && cmake --build build -j$(sysctl -n hw.ncpu)
 
-# Run the test suite (26 tests)
-./build/LBM_Tests           # 12/12
-./build/BodyFittedGrid_Tests # 14/14
+# Run the test suite (44 tests)
+./build/LBM_Tests               # 12/12
+./build/Compressible_Tests      # 18/18
+./build/BodyFittedGrid_Tests    # 14/14
 
 # Run reference simulations
 ./build/LBM_Cavity 100      # Lid-driven cavity Re=100

@@ -10,7 +10,7 @@ import { validateFrameData, logDiagnostics } from '../utils/dataValidator';
 import type { FrameData } from '../types';
 
 export interface RenderConfig {
-  field: 'velocity' | 'pressure' | 'vorticity';
+  field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
   showObstacles: boolean;
   showQuiver: boolean;
   colorRange: { min: number; max: number };
@@ -192,6 +192,12 @@ export class Renderer {
         break;
       case 'vorticity':
         fieldData = frameData.omega;
+        break;
+      case 'mach':
+        fieldData = frameData.mach;
+        break;
+      case 'temperature':
+        fieldData = frameData.temperature;
         break;
       default: // velocity
         fieldData = frameData.velocity;

@@ -9,7 +9,7 @@ export type { ProbeInfo } from '../types';
 
 interface FlowCanvasProps {
     frameData: FrameData;
-    field: 'velocity' | 'pressure' | 'vorticity';
+    field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
     showQuiver: boolean;
     quiverConfig?: { gridSpacing: number; arrowScale: number };
     canvasSize: { width: number; height: number };
@@ -198,7 +198,7 @@ export default function FlowCanvas({
     }, [field, frameData, colorRange, batchFrames, batchVelMax]);
 
     // Choose colormap based on field
-    const cmap: ColormapName = field === 'vorticity' ? 'rdbu' : field === 'pressure' ? 'coolwarm' : 'jet';
+    const cmap: ColormapName = field === 'vorticity' ? 'rdbu' : field === 'pressure' ? 'coolwarm' : field === 'temperature' ? 'hot' : 'jet';
 
     // Upload frame data (obstacles uploaded internally by Renderer)
     useEffect(() => {

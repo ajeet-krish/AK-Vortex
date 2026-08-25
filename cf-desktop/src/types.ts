@@ -8,6 +8,8 @@ export interface FrameData {
   p: Float32Array;
   omega: Float32Array;
   obstacle: Float32Array;
+  mach: Float32Array;
+  temperature: Float32Array;
 }
 
 export interface SimConfig {
@@ -18,6 +20,11 @@ export interface SimConfig {
   maxSteps: number;
   saveInterval: number;
   caseType: string;
+  // Compressible flow
+  isCompressible: boolean;
+  mach: number;           // Mach number (0.1 - 0.4)
+  gamma: number;          // Cp/Cv (1.4 for air)
+  TRef: number;           // reference temperature (lattice units)
 }
 
 export interface ProbeInfo {

@@ -11,8 +11,8 @@ export interface ReportPlots {
 }
 
 export interface VisualizationState {
-  field: 'velocity' | 'pressure' | 'vorticity';
-  setField: React.Dispatch<React.SetStateAction<'velocity' | 'pressure' | 'vorticity'>>;
+  field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
+  setField: React.Dispatch<React.SetStateAction<'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature'>>;
   showQuiver: boolean;
   setShowQuiver: React.Dispatch<React.SetStateAction<boolean>>;
   quiverConfig: QuiverConfig;
@@ -41,7 +41,7 @@ export interface VisualizationState {
 }
 
 export function useVisualization(frameData: FrameData | null): VisualizationState {
-  const [field, setField] = useState<'velocity' | 'pressure' | 'vorticity'>('velocity');
+  const [field, setField] = useState<'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature'>('velocity');
   const [showQuiver, setShowQuiver] = useState(false);
   const [quiverConfig, setQuiverConfig] = useState<QuiverConfig>(DEFAULT_QUIVER_CONFIG);
   const [useManualRange, setUseManualRange] = useState(false);
@@ -82,7 +82,7 @@ export function useVisualization(frameData: FrameData | null): VisualizationStat
       }
       const absMax = Math.max(Math.abs(minVal), Math.abs(maxVal));
       return { min: -absMax, max: absMax };
-    } else {
+    } else if (field === 'vorticity') {
       let maxAbs = 0;
       for (const val of frameData.omega) {
         if (Number.isFinite(val)) {
@@ -91,7 +91,24 @@ export function useVisualization(frameData: FrameData | null): VisualizationStat
         }
       }
       return { min: -maxAbs, max: maxAbs || 1 };
+    } else if (field === 'mach') {
+      let maxVal = 0;
+      for (const val of frameData.mach) {
+        if (Number.isFinite(val) && val > maxVal) maxVal = val;
+      }
+      return { min: 0, max: maxVal || 1 };
+    } else if (field === 'temperature') {
+      let minVal = Infinity;
+      let maxVal = -Infinity;
+      for (const val of frameData.temperature) {
+        if (Number.isFinite(val)) {
+          if (val < minVal) minVal = val;
+          if (val > maxVal) maxVal = val;
+        }
+      }
+      return { min: minVal === Infinity ? 0 : minVal, max: maxVal === -Infinity ? 1 : maxVal };
     }
+    return { min: 0, max: 1 };
   }, [frameData, field, useManualRange, manualMin, manualMax]);
 
   return {

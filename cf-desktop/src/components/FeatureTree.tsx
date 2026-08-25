@@ -30,8 +30,8 @@ interface FeatureTreeProps {
     frames: number[];
     frameIndex: number;
     setFrameIndex: (i: number) => void;
-    field: 'velocity' | 'pressure' | 'vorticity';
-    setField: (f: 'velocity' | 'pressure' | 'vorticity') => void;
+    field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
+    setField: (f: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature') => void;
     playing: boolean;
     playbackSpeed: number;
     setPlaybackSpeed: (s: number) => void;
@@ -284,6 +284,29 @@ export default function FeatureTree({
                         disabled={running}
                     />
                 </TreeItem>
+
+                {/* ---- Compressible Flow ---- */}
+                <TreeItem label="Compressible Flow">
+                    <input type="checkbox" checked={config.isCompressible}
+                        onChange={(e) => setConfig({ ...config, isCompressible: e.target.checked })} />
+                </TreeItem>
+
+                {config.isCompressible && (
+                    <>
+                        <TreeItem label="Mach Number" indent={1}>
+                            <ValidatedInput value={config.mach} min={0.01} max={0.5} step={0.01}
+                                label="" onChange={(val) => setConfig({ ...config, mach: val })} />
+                        </TreeItem>
+                        <TreeItem label="Gamma (Cp/Cv)" indent={1}>
+                            <ValidatedInput value={config.gamma} min={1.01} max={2.0} step={0.01}
+                                label="" onChange={(val) => setConfig({ ...config, gamma: val })} />
+                        </TreeItem>
+                        <TreeItem label="Ref Temperature" indent={1}>
+                            <ValidatedInput value={config.TRef} min={0.1} max={10.0} step={0.1}
+                                label="" onChange={(val) => setConfig({ ...config, TRef: val })} />
+                        </TreeItem>
+                    </>
+                )}
             </TreeSection>
 
             {/* ============================================================ */}
@@ -371,6 +394,14 @@ export default function FeatureTree({
                             <button className={`tree-field-btn ${field === 'velocity' ? 'active' : ''}`} onClick={() => setField('velocity')}>Velocity</button>
                             <button className={`tree-field-btn ${field === 'pressure' ? 'active' : ''}`} onClick={() => setField('pressure')}>Pressure</button>
                             <button className={`tree-field-btn ${field === 'vorticity' ? 'active' : ''}`} onClick={() => setField('vorticity')}>Vorticity</button>
+                            {config.isCompressible && (
+                                <>
+                                    <button className={`tree-field-btn ${field === 'mach' ? 'active' : ''}`}
+                                        onClick={() => setField('mach')}>Mach</button>
+                                    <button className={`tree-field-btn ${field === 'temperature' ? 'active' : ''}`}
+                                        onClick={() => setField('temperature')}>Temp</button>
+                                </>
+                            )}
                         </div>
                     </div>
 

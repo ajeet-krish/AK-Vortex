@@ -74,6 +74,14 @@ export function parseBinaryFrame(buffer: ArrayBuffer): FrameData {
   const omega = new Float32Array(f32.buffer, f32.byteOffset + 3 * n * 4, n);
   const obstacle = new Float32Array(f32.buffer, f32.byteOffset + 4 * n * 4, n);
 
+  // Channels 5-6: mach, temperature (optional, present when nChannels >= 7)
+  const mach = nChannels >= 7
+    ? new Float32Array(f32.buffer, f32.byteOffset + 5 * n * 4, n)
+    : new Float32Array(n);
+  const temperature = nChannels >= 7
+    ? new Float32Array(f32.buffer, f32.byteOffset + 6 * n * 4, n)
+    : new Float32Array(n);
+
   // Derived channel: velocity magnitude (requires new allocation)
   const velocity = new Float32Array(n);
   for (let k = 0; k < n; k++) {
@@ -106,7 +114,7 @@ export function parseBinaryFrame(buffer: ArrayBuffer): FrameData {
   const rho = new Float32Array(n);
   rho.fill(1.0);
 
-  return { nx, ny, velocity, u, v, rho, p, omega, obstacle };
+  return { nx, ny, velocity, u, v, rho, p, omega, obstacle, mach, temperature };
 }
 
 /**
@@ -132,6 +140,8 @@ export function parseBinaryFrameRaw(buffer: ArrayBuffer): {
   p: Float32Array;
   omega: Float32Array;
   obstacle: Float32Array;
+  mach: Float32Array;
+  temperature: Float32Array;
 } {
   const dv = new DataView(buffer);
 
@@ -187,7 +197,15 @@ export function parseBinaryFrameRaw(buffer: ArrayBuffer): {
   const omega = new Float32Array(f32.buffer, f32.byteOffset + 3 * n * 4, n);
   const obstacle = new Float32Array(f32.buffer, f32.byteOffset + 4 * n * 4, n);
 
-  return { nx, ny, u, v, p, omega, obstacle };
+  // Channels 5-6: mach, temperature (optional, present when nChannels >= 7)
+  const mach = nChannels >= 7
+    ? new Float32Array(f32.buffer, f32.byteOffset + 5 * n * 4, n)
+    : new Float32Array(n);
+  const temperature = nChannels >= 7
+    ? new Float32Array(f32.buffer, f32.byteOffset + 6 * n * 4, n)
+    : new Float32Array(n);
+
+  return { nx, ny, u, v, p, omega, obstacle, mach, temperature };
 }
 
 /**
@@ -198,6 +216,7 @@ export function wrapFrameData(json: {
   nx: number; ny: number;
   velocity: number[]; u: number[]; v: number[];
   rho: number[]; p: number[]; omega: number[]; obstacle: number[];
+  mach?: number[]; temperature?: number[];
 }): FrameData {
   return {
     nx: json.nx,
@@ -209,5 +228,7 @@ export function wrapFrameData(json: {
     p: new Float32Array(json.p),
     omega: new Float32Array(json.omega),
     obstacle: new Float32Array(json.obstacle),
+    mach: json.mach ? new Float32Array(json.mach) : new Float32Array(json.nx * json.ny),
+    temperature: json.temperature ? new Float32Array(json.temperature) : new Float32Array(json.nx * json.ny),
   };
 }

@@ -2,6 +2,8 @@
 #include "lbm.hpp"
 #include "geometry.hpp"
 #include "body_fitted_grid.hpp"
+#include "compressible.hpp"
+#include "eos.hpp"
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -68,6 +70,11 @@ extern "C" void reset_solver_state() {
     g_step_h_step = -1;
     g_step_h_inlet = -1;
     g_inlet_dir = 0;
+    g_compressible = false;
+    g_gamma = 1.4;
+    g_R_gas = 1.0 / 3.0;
+    g_Pr = 0.71;
+    g_T_ref = 1.0;
 }
 
 // ==========================================================================
@@ -673,6 +680,202 @@ int lbm_solve_geometry(
         save_forces_jsonl(out_dir, step, fx_total, fy_total);
 
         // Save frames
+        if (step % save_interval == 0) {
+            save_json_frame(system, step, out_dir);
+            save_binary_frame(system, step, out_dir);
+            if (g_frame_callback) {
+                g_frame_callback(step);
+            }
+        }
+    }
+
+    return 0;
+}
+
+// ==========================================================================
+// Compressible Flow Solver (HDDF: Hybrid Double Distribution Function)
+// Uses the existing execute_time_step() compressible branch which handles
+// MRT collision on f_i (momentum) + SRT on g_i (total energy).
+// ==========================================================================
+int lbm_solve_compressible(
+    int nx, int ny,
+    double re, double u_inflow,
+    double mach, double gamma, double t_ref,
+    int max_steps, int save_interval,
+    const char* output_dir,
+    const char* geometry_json,
+    const char* mesh_shape
+) {
+    if (nx < 32 || nx > 4096 || ny < 32 || ny > 4096) return -1;
+    if (gamma <= 1.0 || gamma > 2.0) return -1;
+    if (t_ref <= 0.0) return -1;
+
+    // Reset global state from any previous run
+    reset_solver_state();
+
+    // Set global grid dimensions
+    NX = nx;
+    NY = ny;
+
+    // Enable compressible mode and set EOS parameters
+    g_compressible = true;
+    g_gamma = gamma;
+    g_R_gas = 1.0 / 3.0;  // lattice speed of sound squared
+    g_T_ref = t_ref;
+
+    // Use CYLINDER case type (flow-through domain, no walls)
+    g_case = CaseType::CYLINDER;
+
+    // Compute characteristic length from obstacle bounding box
+    std::vector<Shape> shapes = parse_geometry_json(geometry_json);
+
+    // Flip y-coordinates: canvas y=0 is top, solver y=0 is bottom
+    for (auto& shape : shapes) {
+        if (shape.type == "circle") {
+            shape.y = NY - 1 - shape.y;
+        } else if (shape.type == "rectangle") {
+            shape.y = NY - 1 - shape.y - shape.height;
+        } else if (shape.type == "polygon") {
+            for (auto& pt : shape.points) {
+                pt.second = NY - 1 - pt.second;
+            }
+        }
+    }
+
+    double D = 60.0;
+    if (!shapes.empty()) {
+        double xmin = 1e18, xmax = -1e18, ymin = 1e18, ymax = -1e18;
+        for (const auto& shape : shapes) {
+            if (shape.type == "circle") {
+                xmin = std::min(xmin, shape.x - shape.radius);
+                xmax = std::max(xmax, shape.x + shape.radius);
+                ymin = std::min(ymin, shape.y - shape.radius);
+                ymax = std::max(ymax, shape.y + shape.radius);
+            } else if (shape.type == "rectangle") {
+                xmin = std::min(xmin, shape.x);
+                xmax = std::max(xmax, shape.x + shape.width);
+                ymin = std::min(ymin, shape.y);
+                ymax = std::max(ymax, shape.y + shape.height);
+            } else if (shape.type == "polygon") {
+                for (const auto& pt : shape.points) {
+                    xmin = std::min(xmin, pt.first);
+                    xmax = std::max(xmax, pt.first);
+                    ymin = std::min(ymin, pt.second);
+                    ymax = std::max(ymax, pt.second);
+                }
+            }
+        }
+        double w = xmax - xmin;
+        double h = ymax - ymin;
+        D = std::max(w, h);
+        if (D < 1.0) D = 60.0;
+    }
+
+    // Compute tau from Re
+    double nu = u_inflow * D / re;
+    double tau = 0.5 + 3.0 * nu;
+
+    // Auto-LES for high Re (not typically used with compressible, but kept for safety)
+    if (tau < 0.55) {
+        g_use_les = true;
+    }
+
+    // Create output directory
+    std::string out_dir(output_dir);
+    std::filesystem::create_directories(out_dir + "/frames");
+
+    // Initialize system with compressible enabled
+    LBMCapabilities system;
+    system.use_compressible = true;
+
+    // Mark obstacles from geometry
+    std::string mesh(mesh_shape ? mesh_shape : "cartesian");
+
+    if (mesh == "o_grid" && !shapes.empty()) {
+        for (const auto& shape : shapes) {
+            if (shape.type == "circle") {
+                BodyFittedGrid grid;
+                double outer = std::min(NX, NY) * 0.4;
+                grid.build_o_grid(shape.x, shape.y, shape.radius, outer, 64, 20);
+                grid.map_to_cartesian(NX, NY, system.obstacle);
+                system.bb_geom.cx = shape.x;
+                system.bb_geom.cy = shape.y;
+                system.bb_geom.radius = shape.radius;
+                break;
+            }
+        }
+    } else if (mesh == "c_grid" && !shapes.empty()) {
+        for (const auto& shape : shapes) {
+            if (shape.type == "polygon" && shape.points.size() >= 3) {
+                BodyFittedGrid grid;
+                std::vector<std::pair<double, double>> airfoil;
+                for (const auto& pt : shape.points) {
+                    airfoil.push_back({pt.first, pt.second});
+                }
+                double chord = 80.0;
+                double wake = 3.0 * chord;
+                double far_field = std::min(NX, NY) * 0.4;
+                grid.build_c_grid(airfoil, chord, wake, far_field, 80, 30, 0.0);
+                grid.map_to_cartesian(NX, NY, system.obstacle);
+                system.bb_geom.is_polygon = true;
+                system.bb_geom.poly_vertices = airfoil;
+                break;
+            }
+        }
+    } else {
+        mark_obstacles_from_shapes(system, shapes);
+    }
+
+    // Initialize compressible fields from equilibrium
+    IdealGasEOS eos(gamma, g_R_gas);
+    initialize_compressible(system, eos, t_ref, u_inflow, 0.0);
+
+    // Add perturbation downstream of obstacles to trigger instabilities
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<double> pert_dist(-1e-4, 1e-4);
+    for (int x = NX / 3; x < std::min(NX, NX / 3 + 60); ++x) {
+        for (int y = 0; y < NY; ++y) {
+            int n = node_index(x, y);
+            if (system.obstacle[n]) continue;
+            double* f_node = &system.f[n * 9];
+            double* g_node = &system.g_energy[n * 9];
+            double v_pert = pert_dist(rng);
+            double rho, u, v, T, E, p;
+            compute_macros_compressible(f_node, g_node, eos, rho, u, v, T, E, p);
+            for (int i = 0; i < 9; ++i) {
+                f_node[i] = compute_equilibrium_compressible(i, rho, u, v + v_pert, p);
+                g_node[i] = compute_energy_equilibrium(i, rho, E, u, v + v_pert);
+            }
+        }
+    }
+
+    // Save metadata
+    std::string case_label = "compressible";
+    save_meta_json(out_dir, re, tau, u_inflow, D, case_label, NX, NY);
+
+    // Run simulation
+    for (int step = 0; step <= max_steps; ++step) {
+        // Check cancel every 100 steps
+        if (step % 100 == 0 && g_cancel_flag.load(std::memory_order_relaxed)) {
+            return step;
+        }
+
+        // Divergence check
+        if (step % 100 == 0 && check_divergence(system, step)) {
+            return -2;
+        }
+
+        execute_time_step(system, tau, u_inflow);
+
+        // Save forces
+        double fx_total = 0.0, fy_total = 0.0;
+        for (int n = 0; n < NX * NY; ++n) {
+            fx_total += system.fx_body[n];
+            fy_total += system.fy_body[n];
+        }
+        save_forces_jsonl(out_dir, step, fx_total, fy_total);
+
+        // Save frames (binary format includes mach + temperature channels for compressible)
         if (step % save_interval == 0) {
             save_json_frame(system, step, out_dir);
             save_binary_frame(system, step, out_dir);

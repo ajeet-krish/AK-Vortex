@@ -11,7 +11,7 @@ interface StaticPlotsProps {
 
 interface PlotSpec {
   label: string;
-  field: 'velocity' | 'pressure' | 'vorticity';
+  field: 'velocity' | 'pressure' | 'vorticity' | 'mach' | 'temperature';
   showStreamlines: boolean;
   cmap: string;
 }
@@ -24,7 +24,7 @@ const PLOTS: PlotSpec[] = [
 ];
 
 function computeRange(frameData: FrameData, field: string) {
-  const { velocity, p, omega } = frameData;
+  const { velocity, p, omega, mach, temperature } = frameData;
   if (field === 'velocity') {
     let maxVal = 0;
     for (const val of velocity) {
@@ -44,6 +44,22 @@ function computeRange(frameData: FrameData, field: string) {
     }
     const absMax = Math.max(Math.abs(minVal), Math.abs(maxVal));
     return { min: -absMax, max: absMax };
+  } else if (field === 'mach') {
+    let maxVal = 0;
+    for (const val of mach) {
+      if (Number.isFinite(val) && val > maxVal) maxVal = val;
+    }
+    return { min: 0, max: maxVal || 1 };
+  } else if (field === 'temperature') {
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    for (const val of temperature) {
+      if (Number.isFinite(val)) {
+        if (val < minVal) minVal = val;
+        if (val > maxVal) maxVal = val;
+      }
+    }
+    return { min: minVal === Infinity ? 0 : minVal, max: maxVal === -Infinity ? 1 : maxVal };
   } else {
     let maxAbs = 0;
     for (const val of omega) {
@@ -136,8 +152,8 @@ function PlotCanvas({
   height: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { nx, ny, velocity, u, v, p, omega, obstacle } = frameData;
-  const values = spec.field === 'velocity' ? velocity : spec.field === 'pressure' ? p : omega;
+  const { nx, ny, velocity, u, v, p, omega, obstacle, mach, temperature } = frameData;
+  const values = spec.field === 'velocity' ? velocity : spec.field === 'pressure' ? p : spec.field === 'mach' ? mach : spec.field === 'temperature' ? temperature : omega;
   const range = useMemo(() => computeRange(frameData, spec.field), [frameData, spec.field]);
 
   const streamlines = useMemo(() => {

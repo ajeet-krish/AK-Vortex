@@ -4,7 +4,7 @@
 
 **Repository:** https://github.com/ajeet-krish/AK-Vortex
 
-**Status:** Active development (2026-07-11)
+**Status:** Active development (2026-08-20)
 
 ---
 
@@ -195,6 +195,8 @@ src/
                       # equilibrium, macros, index helpers
   lbm.hpp             # Core solver: collide, stream, BCs, force, JSON output
   geometry.hpp        # NACA 4-digit coords, polygon ops, point-in-polygon
+  eos.hpp             # Ideal gas equation of state (compressible LBM)
+  compressible.hpp    # HDDF: compressible equilibrium, energy, MRT+SRT collision, BCs
   main.cpp            # Cylinder flow entry point
   cavity.cpp          # Lid-driven cavity
   airfoil.cpp         # NACA 4-digit airfoil
@@ -203,7 +205,11 @@ src/
   urban_canyon.cpp    # Urban canyon (--mode side|topdown)
   downwash.cpp        # Building downwash
   ahmed.cpp           # Ahmed body
+  sod_shock_tube.cpp  # Compressible shock tube (Sod 1979)
+  compressible_cavity.cpp  # Compressible lid-driven cavity
+  compressible_couette.cpp # Compressible Couette flow
   lbm_test.cpp        # Google Test suite
+  compressible_test.cpp # Compressible component tests (18 tests)
 ```
 
 ### 4.2 Memory Layout: Flat 1D Arrays
@@ -505,9 +511,146 @@ The fix: change to `std::ios::in | std::ios::out` (read-write, no append) so tha
 
 ---
 
-## 6. Performance Optimization
+## 6. Compressible Flow Extension
 
-### 6.1 Memory Layout
+### 6.1 Architecture Overview
+
+The compressible extension uses a Hybrid Double Distribution Function (HDDF) approach. Two separate D2Q9 distribution functions are advected on the lattice:
+
+- **f_i**: Carries momentum (density and velocity), relaxed via MRT collision with a compressible equilibrium
+- **g_i**: Carries total energy, relaxed via SRT (BGK) collision with an energy equilibrium
+
+The equation of state (EOS) couples pressure to density and temperature: `p = rho * R * T`. This is the standard approach for weakly compressible LBM (He et al. 1998, Shi et al. 2006, Marié et al. 2009, Pradhan 2017).
+
+**Key difference from incompressible LBM:** The incompressible solver uses a single f_i distribution and assumes constant density (p = rho * cs^2). The compressible solver adds a second distribution g_i for energy, an EOS module, and modifies the equilibrium distribution to include a pressure correction term.
+
+### 6.2 Equation of State Module (`src/eos.hpp`)
+
+The `IdealGasEOS` struct provides thermodynamic quantities for an ideal gas:
+
+```
+p = rho * R * T          (ideal gas law)
+a = sqrt(gamma * R * T)  (speed of sound)
+Ma = |u| / a             (Mach number)
+E = rho * cv * T + 0.5 * rho * |u|^2  (total energy)
+T = (E - 0.5*rho*|u|^2) / (rho*cv)    (temperature from energy)
+```
+
+For D2Q9 lattice consistency, `R = cs^2 = 1/3`. The ratio of specific heats `gamma = Cp/Cv = 1.4` for air. Derived quantities: `cv = R / (gamma - 1) = 5/6`, `cp = gamma * cv`.
+
+### 6.3 Compressible Equilibrium (`src/compressible.hpp`)
+
+The standard incompressible equilibrium is modified with an EOS correction term:
+
+```
+f_i^eq = w_i * rho * (1 + 3*(e_i.u) + 4.5*(e_i.u)^2 - 1.5*u^2)
+       + w_i * delta_p * (4.5*|e_i|^2 - 3)
+```
+
+where `delta_p = p - rho * cs^2`. This correction preserves mass conservation (`sum_i correction_i = 0`) while adding the thermodynamic pressure to the stress tensor: `sum(f_i^eq * e_ia * e_ib) = rho*u_a*u_b + p*delta_ab`.
+
+The energy equilibrium follows the standard form:
+
+```
+g_i^eq = w_i * E * (1 + 3*(e_i.u) + 4.5*(e_i.u)^2 - 1.5*u^2)
+```
+
+where `E = rho*cv*T + 0.5*rho*|u|^2` is the total energy density. EOS coupling enters through the MRT collision on f_i, not g_i.
+
+### 6.4 MRT Collision for f_i + SRT for g_i
+
+The momentum distribution f_i uses MRT collision with the compressible equilibrium moments:
+
+```
+e_eq   = -2*rho + 3*rho*usq + 6*delta_p
+eps_eq =  rho - 3*rho*usq - 6*delta_p
+pxx_eq =  rho*(u^2 - v^2)
+pxy_eq =  rho*u*v
+```
+
+The EOS correction contributes `+6*delta_p` to `e_eq` and `-6*delta_p` to `eps_eq` (derived from the MRT forward transform of the correction term). Other moments (pxx, pxy, qx, qy) are unchanged.
+
+The energy distribution g_i uses a simple SRT (BGK) collision:
+
+```
+g_i_new = g_i - (1/tau_g) * (g_i - g_i^eq)
+```
+
+The thermal relaxation time `tau_g` is linked to the momentum relaxation time `tau_f` via the Prandtl number:
+
+```
+tau_g = 0.5 + Pr * (tau_f - 0.5)
+```
+
+For air (Pr = 0.71), the thermal diffusivity is 1/0.71 = 1.41x the momentum diffusivity. This ensures the energy equation converges at the correct physical rate relative to the momentum equation.
+
+### 6.5 Positivity Limiter
+
+Compressible LBM can produce negative density or temperature after collision, especially at high Mach numbers or near boundaries. A positivity limiter enforces:
+
+- **Density floor:** If `rho < 0.01`, scale all f_i proportionally and reset velocity to zero
+- **Temperature floor:** If `T < 0.01`, redistribute g_i using weights to enforce `E_target = eos.total_energy(rho, u, v, 0.01)`
+
+These limiters prevent NaN/Inf propagation but introduce small errors. They are a temporary measure; the proper fix requires pressure work and viscous dissipation source terms (see Section 6.8).
+
+### 6.6 Boundary Conditions
+
+The compressible solver implements characteristic boundary conditions:
+
+- **Inflow (x = 0):** Prescribe rho, u, v, T from freestream conditions. Compute f_i and g_i from equilibrium at the given state. This is a subsonic characteristic inflow.
+- **Outflow (x = NX-1):** Extrapolate rho, u, v, T from the interior node x = NX-2. Non-reflective extrapolation prevents spurious pressure wave reflections.
+- **South/North inflow:** For vertical-flow cases (e.g., Couette), prescribe v = v_inflow at y = 0 or y = NY-1.
+- **Isothermal walls:** At wall-adjacent fluid nodes, enforce T = T_wall by adjusting g_i to match the target temperature.
+- **No-slip walls:** Standard bounce-back on f_i, isothermal enforcement on g_i.
+
+### 6.7 Desktop App Integration
+
+The compressible solver is integrated into the Tauri desktop application:
+
+- **Feature toggle:** `isCompressible` flag in `SimConfig` activates compressible mode
+- **Parameter controls:** Mach number, gamma (Cp/Cv), and reference temperature (TRef) sliders in the FeatureTree UI
+- **Visualization:** Mach number and temperature fields available in the flow viewer alongside velocity, pressure, and vorticity
+- **FFI:** `lbm_solve_compressible()` function exported from the C++ shared library, called from Rust via Tauri commands
+
+### 6.8 Known Limitations
+
+The current compressible solver has a stability limitation: the SRT energy collision lacks two critical source terms:
+
+1. **Pressure work:** `u . grad(p)` -- the work done by pressure gradients on the flow
+2. **Viscous dissipation:** `Phi` -- the irreversible heating from viscous stresses
+
+These terms require velocity gradient computation (`du/dx`, `du/dy`, `dv/dx`, `dv/dy`) which needs neighboring-node information not available in the standard LBM collision loop. This is a known research challenge in compressible LBM (Pradhan 2017, Bukreev 2026).
+
+**Consequence:** Without these source terms, the energy equation is not fully coupled to the momentum equation. The solver produces correct results at low Mach number (Ma < 0.3) where density and temperature variations are small (< 5%), but becomes unstable at moderate-to-high Mach numbers where the missing terms become significant.
+
+**Workaround:** The positivity limiter (Section 6.5) delays divergence but does not eliminate it. Current test cases (shock tube, compressible cavity, compressible Couette) all demonstrate the infrastructure works but require the missing source terms for stable operation across the full Mach range.
+
+### 6.9 Test Results
+
+| Test Suite | Tests | Status |
+|-----------|-------|--------|
+| LBM_Tests | 12/12 | Passed |
+| Compressible_Tests | 18/18 | Passed |
+| BodyFittedGrid_Tests | 14/14 | Passed |
+| **Total** | **44/44** | **Passed** |
+
+The 18 compressible tests verify: EOS thermodynamics (pressure, temperature, sound speed, Mach number), compressible equilibrium (mass conservation, EOS correction), energy equilibrium, macro computation from coupled f+g distributions, positivity limiter (density floor, temperature floor), compressible MRT collision (moment conservation), and field initialization.
+
+### 6.10 Future Work
+
+| # | Item | Priority | Description |
+|---|------|----------|-------------|
+| 1 | Pressure work source term | High | Add `u.grad(p)` to the energy collision. Requires a gradient reconstruction (e.g., least-squares or Green-Gauss) from neighboring nodes. |
+| 2 | Viscous dissipation source term | High | Add `Phi = tau_ij * du_i/dx_j` to the energy collision. Same gradient requirement as pressure work. |
+| 3 | Higher-order lattices | Medium | D3Q27 or D3Q39 for better isotropy and stability at high Ma. |
+| 4 | Validation cases | Medium | Sod shock tube (Ma = 1.0), supersonic cylinder (Ma = 2.0), converging-diverging nozzle. |
+| 5 | GPU acceleration | Low | The double-distribution approach doubles memory bandwidth requirements; GPU offload would help. |
+
+---
+
+## 7. Performance Optimization
+
+### 7.1 Memory Layout
 
 The flat 1D array layout (`f[node * 9 + i]`) ensures that distributions for a single node are contiguous in memory. This is crucial for cache performance: during collision, all 9 distribution values for a node are read and written sequentially, maximizing cache line utilization.
 
@@ -518,13 +661,13 @@ Comparison with alternative layouts:
 
 The flat 1D layout is a middle ground: excellent for collision (sequential per-node access) and adequate for streaming (random access to neighbor nodes, which is unavoidable).
 
-### 6.2 OpenMP Parallelization
+### 7.2 OpenMP Parallelization
 
 The collision and streaming loops are parallelized with `#pragma omp parallel for collapse(2)`. The collapse(2) clause flattens the nested x/y loops into a single iteration space, improving load balance across threads.
 
 **Limitation (obstacle rows, item B9):** With collapse(2), rows that contain many obstacle nodes (e.g., the bottom wall) still have some fluid nodes above them. The load imbalance is modest because obstacles are concentrated at the bottom wall (y = 0) and building footprints. A more aggressive optimization would precompute a list of fluid node indices and iterate over that directly, but this adds complexity and the current approach performs adequately.
 
-### 6.3 Pass Fusion
+### 7.3 Pass Fusion
 
 The original 4-pass structure was reduced to 3 passes (effectively 2 full traversals + 1 memset):
 
@@ -547,7 +690,7 @@ The fusion of body force into collision saves one full-grid traversal (~2-5ms at
 
 The body force itself (Guo forcing term) is a simple addition: `f_i += w_i * cx_i * Fscale`. This is 9 floating-point operations per node, negligible compared to the MRT collision (which involves 9 forward transforms, 6 relaxations, and 9 inverse transforms = hundreds of ops).
 
-### 6.4 Hoisting g_case Checks (Item B5)
+### 7.4 Hoisting g_case Checks (Item B5)
 
 The original streaming loop checked `g_case` inside the direction loop:
 
@@ -575,7 +718,7 @@ The g_case comparison is now done once per node instead of 9 times, saving ~1.9M
 
 Note: `sys.bb_geom.is_valid()` is also hoisted to `use_interp_global` before the streaming pass, saving 9 virtual function calls per node.
 
-### 6.5 compute_macros Caching (Item B8)
+### 7.5 compute_macros Caching (Item B8)
 
 The original save_json_frame called compute_macros separately for each field (velocity magnitude, u, v, rho), 4 calls per downsampled node. With downsample factor of 4 at 800x300, that's (200 * 75) * 4 = 60,000 macro computations per frame.
 
@@ -595,7 +738,7 @@ write(vel_arr); write(u_arr); write(v_arr); write(rho_arr);
 
 This reduces frame export time by approximately 4x (from ~20ms to ~5ms at 800x300). More importantly, it reduces power consumption (fewer memory accesses) and makes the code cleaner.
 
-### 6.6 std::vector<bool> -> std::vector<uint8_t> (Item B7)
+### 7.6 std::vector<bool> -> std::vector<uint8_t> (Item B7)
 
 The obstacle array is accessed on the absolute hottest path: every node, every direction, every step. With `std::vector<bool>`, each access requires:
 1. Compute the containing byte address: `byte_addr = base + (index / 8)`
@@ -610,9 +753,9 @@ The bit-packing overhead adds ~15% to the obstacle check time. At 800x300x9 = 2.
 
 ---
 
-## 7. Presentation Layer
+## 8. Presentation Layer
 
-### 7.1 Website Architecture
+### 8.1 Website Architecture
 
 The website is a static HTML/CSS/JS site in `docs/`:
 
@@ -634,7 +777,7 @@ docs/
   assets/images/         , Contour + streamline renders
 ```
 
-### 7.2 Design System: CFD Jet Theme
+### 8.2 Design System: CFD Jet Theme
 
 The color palette is inspired by aerospace instrumentation and CFD visualization tools:
 
@@ -655,7 +798,7 @@ The color palette is inspired by aerospace instrumentation and CFD visualization
 }
 ```
 
-### 7.3 Comparison Slider
+### 8.3 Comparison Slider
 
 Each case page features a comparison slider widget (`slider.js`) that overlays two visualizations (contour plot and streamline plot, or two different Re/AoA values). The user can drag the slider left/right to reveal the underlying image, enabling direct visual comparison.
 
@@ -664,7 +807,7 @@ The slider handles:
 - Responsive sizing (the parent container determines the display area)
 - Label rendering (left/right labels for the two images)
 
-### 7.4 Per-Case Colormap Guide
+### 8.4 Per-Case Colormap Guide
 
 Each case uses a specific colormap optimized for its flow physics:
 
@@ -680,7 +823,7 @@ Each case uses a specific colormap optimized for its flow physics:
 | Ahmed body | jet (velocity magnitude) | jet |
 | Airfoil | jet (velocity magnitude) | jet |
 
-### 7.5 Video Generation
+### 8.5 Video Generation
 
 The postprocessor supports a `--video` flag that generates an MP4 animation of the simulation (overlay mode: contour + streamlines on the same axes):
 
@@ -692,13 +835,13 @@ This renders each frame as a PNG, then uses ffmpeg to create a 15fps MP4 (overwr
 
 ---
 
-## 8. Solver Improvement Plan
+## 9. Solver Improvement Plan
 
-### 8.1 Audit (2026-07-11)
+### 9.1 Audit (2026-07-11)
 
 A comprehensive audit of the codebase identified 23 improvement items organized by priority. The following section documents each item, its rationale, and the fix applied.
 
-### 8.2 Priority A: Correctness (All Fixed)
+### 9.2 Priority A: Correctness (All Fixed)
 
 | # | Issue | Location | Root Cause | Fix |
 |---|-------|----------|------------|-----|
@@ -707,7 +850,7 @@ A comprehensive audit of the codebase identified 23 improvement items organized 
 | A3 | Ribs meta.json corrupted | ribs.cpp:222-229 | `ios::app` ignores seekp; writes always go to EOF | Changed to `ios::in \| ios::out` |
 | A4 | Blasius 64/Re instead of 96/Re | ribs.cpp:197 | Pipe flow correlation used for channel flow | Changed to 96.0 / Re |
 
-### 8.3 Priority B: Performance (All Fixed)
+### 9.3 Priority B: Performance (All Fixed)
 
 | # | Issue | Location | Fix |
 |---|-------|----------|-----|
@@ -717,7 +860,7 @@ A comprehensive audit of the codebase identified 23 improvement items organized 
 | B8 | compute_macros called 4x per downsampled node | lbm.hpp:418-483 | Cached in local arrays, called once |
 | B9 | collapse(2) wastes threads on obstacle rows | lbm.hpp:210 | Deferred (minor impact, architecture change needed) |
 
-### 8.4 Priority C: Code Quality (All Fixed)
+### 9.4 Priority C: Code Quality (All Fixed)
 
 | # | Issue | Location | Fix |
 |---|-------|----------|-----|
@@ -727,7 +870,7 @@ A comprehensive audit of the codebase identified 23 improvement items organized 
 | C13 | Dead code: n_cyl_nodes, dist_index(), write_json_double_array | Various | Removed |
 | C14 | fx_cyl/fy_cyl used for all obstacle types | All | Renamed to fx_body/fy_body |
 
-### 8.5 Priority D: Features (Partial)
+### 9.5 Priority D: Features (Partial)
 
 | # | Feature | Effort | Status |
 |---|---------|--------|--------|
@@ -738,7 +881,7 @@ A comprehensive audit of the codebase identified 23 improvement items organized 
 | D19 | Checkpoint/restart | Low | Not yet implemented |
 | D20 | --vorticity flag in postprocess.py | Small | Not yet implemented |
 
-### 8.6 Priority E: Stretch Goals
+### 9.6 Priority E: Stretch Goals
 
 | # | Feature | Effort | Notes |
 |---|---------|--------|-------|
@@ -748,9 +891,9 @@ A comprehensive audit of the codebase identified 23 improvement items organized 
 
 ---
 
-## 9. Results & Discussion
+## 10. Results & Discussion
 
-### 9.1 Summary Table
+### 10.1 Summary Table
 
 | Case | Configurations | Status | Key Findings |
 |------|---------------|--------|--------------|
@@ -764,21 +907,21 @@ A comprehensive audit of the codebase identified 23 improvement items organized 
 | Ahmed | Re=1000 slant=25,30 | Blocked (NaN at ~24k) | Root cause: s_shear clamp (fixed) |
 | Airfoil | AoA=0/4/8/12/16 at Re=1000 | Complete | Cd(alpha) and Cl(alpha) trends correct |
 
-### 9.2 What Worked
+### 10.2 What Worked
 
 - **MRT collision operator:** Provides stable simulations across all cases up to Re = 1000. The independent bulk relaxation rate (s_bulk = 1.2) effectively damps acoustic waves that would destabilize BGK at high Re.
 - **Bouzidi interpolated bounce-back:** Significantly improves boundary representation for curved surfaces (cylinder, airfoil). The velocity field near the cylinder surface shows smooth streamlines without the staircase artifacts of standard bounce-back.
 - **Flat 1D array layout:** The f array fits well in cache during collision. Profiling shows ~85% L1 cache hit rate for the collision loop.
 - **OpenMP scaling:** Near-linear speedup up to 4 threads on Apple M-series. At 8 threads, memory bandwidth becomes the bottleneck (the f array is ~50MB, exceeding the M-series L2 cache).
 
-### 9.3 What Didn't Work
+### 10.3 What Didn't Work
 
 - **Ahmed body at Re=1000:** Diverged due to MRT parameter clipping. The fix is applied but needs re-run to verify.
 - **Ribs Xr/h detection:** The value 0.7 is clearly wrong (expected ~6-8 at Re=100). The detection heuristic (find first u > 1e-6 near wall) needs re-examination. The near-wall flow between ribs may be recirculating, with forward flow only appearing much further downstream.
 - **forces.jsonl concatenation:** The original append-mode approach corrupted data on re-run. The fix (static cache with trunc mode) is applied.
 - **2D Ahmed body limitation:** Even with correct MRT parameters, the 2D slice misses the fundamental physics (longitudinal vortices at the slant). The project documentation explicitly states this limitation.
 
-### 9.4 Validation Quality
+### 10.4 Validation Quality
 
 The solver achieves engineering accuracy for all cases that have been run:
 - Cylinder Cd: within 10% of literature
@@ -793,31 +936,31 @@ Areas needing improvement:
 
 ---
 
-## 10. Known Issues & Limitations
+## 11. Known Issues & Limitations
 
-### 10.1 Forces.jsonl Append Mode (Fixed)
+### 11.1 Forces.jsonl Append Mode (Fixed)
 
 The original forces.jsonl implementation opened the file in append mode (`std::ios::app`) every step. If a simulation was interrupted and restarted, new data was appended to old, producing a corrupted time series with jumps at the restart point. The fix: a static cache opens the file once in truncate mode and keeps the handle open. If the output directory changes (e.g., different Re), the handle is automatically recycled.
 
-### 10.2 Polygon Bouzidi for Concave Shapes
+### 11.2 Polygon Bouzidi for Concave Shapes
 
 The q_polygon function computes ray-polygon intersection by scanning all edges and returning the smallest positive t. This works for convex polygons where the ray exits through exactly one boundary point. For concave polygons (e.g., a C-shaped obstacle or a multi-element airfoil), the ray may intersect the boundary twice (entry + exit), and the current code would return the entry point instead of the exit point. This would incorrectly label interior nodes as boundary nodes or vice versa.
 
 **Workaround:** All current polygon cases (NACA airfoils, Ahmed body) use convex polygons. A production solver would need edge classification (entry vs exit) using the dot product of the ray direction with the edge normal.
 
-### 10.3 Low-Re Urban Simulations
+### 11.3 Low-Re Urban Simulations
 
 The urban canyon simulations use Re = 100-200, which is appropriate for LBM stability but 4-5 orders of magnitude below realistic urban flows (Re > 10^6). The qualitative flow patterns (recirculation zone in canyon, separated shear layer over buildings) agree with Oke 1988, but quantitative values (pedestrian-level velocity, pressure coefficients) are not directly transferable.
 
 **Planned fix:** Implement Smagorinsky LES subgrid model (Item E21) to enable turbulent Reynolds numbers. This would add eddy viscosity nu_t = (Cs * delta)^2 * |S|, where |S| is the magnitude of the strain rate tensor computed from the non-equilibrium moments.
 
-### 10.4 2D Ahmed Body
+### 11.4 2D Ahmed Body
 
 The Ahmed body problem is fundamentally 3D. The characteristic drag reduction at 25-degree slant angle is caused by counter-rotating longitudinal vortices that stabilize the flow over the slant. A 2D simulation cannot reproduce this effect. The 2D simulation does capture the base pressure drag trend (higher slant = larger wake = higher drag) but the quantitative values differ significantly from the 3D experiment.
 
 The project documentation explicitly states this limitation. The Ahmed body case is included primarily to demonstrate polygon placement, Bouzidi bounce-back, and the ability to handle arbitrary obstacle shapes, not to match the experimental data.
 
-### 10.5 Ribs Xr/h Detection
+### 11.5 Ribs Xr/h Detection
 
 The reattachment length detection for the ribbed channel scans the wake region for u > 1e-6 near the wall. At Re = 100 with tall ribs (h = NY/20 = 10), the flow between ribs may be fully separated with no forward flow near the wall. The detection returns Xr/h = 0.7, which is the point where the forward flow region is found at a slightly elevated y (the detection scans y = 1..2h and takes the first positive result).
 
@@ -828,9 +971,9 @@ A more robust approach:
 
 ---
 
-## 11. Future Work
+## 12. Future Work
 
-### 11.1 Immediate (Next Sprint)
+### 12.1 Immediate (Next Sprint)
 
 1. **Re-run all simulations** with the corrected solver to verify fixes and generate complete data
 2. **Run cavity at 256x256** with JSON frame output enabled
@@ -838,29 +981,29 @@ A more robust approach:
 4. **Debug ribs Xr/h detection** and re-run if needed
 5. **Run Ahmed body** with widened s_shear clamp to verify convergence
 
-### 11.2 Short-Term (2-4 Weeks)
+### 12.2 Short-Term (2-4 Weeks)
 
 6. **Template extraction** (C10): Extract the common simulation loop into a `run_simulation()` template function to eliminate ~400 lines of code duplication across 8 entry points
 7. **Vorticity output** (D17): Add omega = dv/dx - du/dy to frame JSON using finite differences
 8. **Convergence-based early termination** (D15): Use the `check_convergence()` function in entry points to stop simulations once Cd stabilizes
 9. **CLI grid override** (D18): Add shared argument parsing for `--nx`, `--ny`, `--steps`
 
-### 11.3 Medium-Term (1-2 Months)
+### 12.3 Medium-Term (1-2 Months)
 
 10. **Smagorinsky LES** (E21): Implement eddy viscosity subgrid model for turbulent flows. This is the highest-impact feature for the portfolio, it would enable urban simulations at realistic Re > 10^6
 11. **Postprocessor upgrades** (D20): Add `--vorticity` flag for vorticity contour rendering, and `--friction` flag for ribbed channel friction factor analysis
 12. **Checkpoint/restart** (D19): Binary dump of f array for long-running simulations
 
-### 11.4 Long-Term (3+ Months)
+### 12.4 Long-Term (3+ Months)
 
 13. **D3Q19 3D extension** (E22): The natural evolution for Ahmed body and urban canyon, where 3D effects dominate
 14. **AMR** (E23): Adaptive mesh refinement to concentrate nodes near obstacles and wakes
 
 ---
 
-## 12. Tools & Technologies
+## 13. Tools & Technologies
 
-### 12.1 Development Environment
+### 13.1 Development Environment
 
 | Tool | Version | Purpose |
 |------|---------|---------|
@@ -876,14 +1019,14 @@ A more robust approach:
 | Compiler | Apple Clang 16 | macOS |
 | CI | GitHub Actions | Ubuntu + macOS |
 
-### 12.2 Build Commands
+### 13.2 Build Commands
 
 ```bash
 cmake -B build && cmake --build build    # Build all targets
 ./build/LBM_Tests                        # Run test suite
 ```
 
-### 12.3 Postprocessing
+### 13.3 Postprocessing
 
 ```bash
 python3 scripts/postprocess.py output/cylinder/re100 --split --cmap jet --strouhal
@@ -891,7 +1034,7 @@ python3 scripts/postprocess.py output/cylinder/re100 --video
 python3 scripts/postprocess.py output/step/re100 --split --cmap coolwarm
 ```
 
-### 12.4 Website Preview
+### 13.4 Website Preview
 
 ```bash
 python3 -m http.server -d docs 8765
@@ -945,4 +1088,4 @@ output/                           # Simulation output (gitignored)
 
 ---
 
-*This document is a living technical report. Updated 2026-07-11 after Phase 1-5 implementation of the Solver Improvement Plan.*
+*This document is a living technical report. Updated 2026-08-20 after compressible flow extension (HDDF) implementation.*

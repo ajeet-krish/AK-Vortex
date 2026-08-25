@@ -30,6 +30,13 @@ inline CaseType g_case = CaseType::CYLINDER;
 inline bool g_use_les = false;          // toggle LES on/off (default off)
 inline double g_cs = 0.12;              // Smagorinsky constant (typical 0.1-0.2)
 
+// Compressible flow parameters (HDDF approach)
+inline bool g_compressible = false;          // toggle compressible mode
+inline double g_gamma = 1.4;                 // specific heat ratio (Cp/Cv)
+inline double g_R_gas = 1.0 / 3.0;           // specific gas constant = cs^2 (lattice units)
+inline double g_Pr = 0.71;                   // Prandtl number
+inline double g_T_ref = 1.0;                 // reference temperature (lattice units)
+
 // Wall function parameters (Phase 2: wall-bounded turbulence)
 struct WallFunctionParams {
     double kappa = 0.41;       // von Karman constant
@@ -237,6 +244,13 @@ struct LBMCapabilities {
     double beta = 0.0;                   // thermal expansion coefficient (Boussinesq)
     double g_buoyancy = 0.0;             // gravitational acceleration for buoyancy
 
+    // Compressible flow: total energy distribution (HDDF)
+    std::vector<double> g_energy;        // total energy distribution g[node * 9 + i]
+    std::vector<double> g_energy_next;   // energy buffer for streaming
+    bool use_compressible = false;       // enable compressible solver
+    std::vector<double> mach_field;      // Mach number at each node (for output)
+    std::vector<double> temp_field;      // temperature at each node (for output)
+
     std::vector<double> fx_body;    // cumulative drag force on obstacle
     std::vector<double> fy_body;    // cumulative lift force on obstacle
 
@@ -256,6 +270,19 @@ struct LBMCapabilities {
         for (int n = 0; n < n_nodes; ++n) {
             for (int i = 0; i < NUM_DIRECTIONS; ++i) {
                 g_thermal[n * NUM_DIRECTIONS + i] = weights[i];
+            }
+        }
+        // Compressible flow: initialize g_energy to equilibrium at T_ref, u=0, v=0
+        // E = rho * cv * T = 1.0 * cv * T_ref (default cv=2.5 for gamma=1.4, R=1.0)
+        g_energy.resize(n_nodes * NUM_DIRECTIONS, 0.0);
+        g_energy_next.resize(n_nodes * NUM_DIRECTIONS, 0.0);
+        mach_field.resize(n_nodes, 0.0);
+        temp_field.resize(n_nodes, g_T_ref);
+        // Initialize to energy equilibrium at reference state
+        for (int n = 0; n < n_nodes; ++n) {
+            double E_ref = (1.0 / (g_gamma - 1.0)) * g_T_ref;  // rho=1, u=0
+            for (int i = 0; i < NUM_DIRECTIONS; ++i) {
+                g_energy[n * NUM_DIRECTIONS + i] = weights[i] * E_ref;
             }
         }
         reset_forces();
