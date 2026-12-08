@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use vortex_ir::{FieldSnapshot, SolverTelemetry};
+use vortex_ir::{FieldSnapshot, InletProfile, SolverTelemetry};
 
 use crate::config::{CaseMode, LbmConfig};
 use crate::lattice::{feq, MrtParams, CX, CY, NUM_DIRS, OPPOSITE, WEIGHTS};
@@ -90,6 +90,14 @@ impl CpuLbmSolver {
         let tau_0 = self.config.tau;
         let mut last_fx = 0.0f32;
         let mut last_fy = 0.0f32;
+        let mut diff_sq = 0.0f64;
+        let mut norm_sq = 0.0f64;
+        let mut max_speed = 0.0f32;
+        let mut diverged = self.diverged;
+        let start_step = self.step;
+        // Only the tail of the call is averaged, so residual describes how much
+        // the field is still moving at the end rather than the startup transient.
+        let tail_from = start_step + u64::from(n_steps.saturating_sub(n_steps.min(2000)));
 
         for _ in 0..n_steps {
             if self.diverged || self.cancel.load(Ordering::Relaxed) {
@@ -231,32 +239,31 @@ impl CpuLbmSolver {
             last_fx = fx;
             last_fy = fy;
             self.step += 1;
-        }
 
-        // Compute telemetry & divergence check
-        let mut max_speed = 0.0f32;
-        let mut diff_sq = 0.0f64;
-        let mut norm_sq = 0.0f64;
-        let mut diverged = self.diverged;
-
-        for idx in 0..n_cells {
-            if self.config.solid_mask[idx] != 0 {
-                self.prev_speed[idx] = 0.0;
-                continue;
+            // Track divergence, peak speed and convergence every timestep so a
+            // diverging run stops on the step it breaks, and a single large
+            // step() call still reports a meaningful residual.
+            for idx in 0..n_cells {
+                if self.config.solid_mask[idx] != 0 {
+                    self.prev_speed[idx] = 0.0;
+                    continue;
+                }
+                let spd = (self.u[idx] * self.u[idx] + self.v[idx] * self.v[idx]).sqrt();
+                if !spd.is_finite() || !self.rho[idx].is_finite() || spd > 0.65 {
+                    diverged = true;
+                }
+                if spd > max_speed {
+                    max_speed = spd;
+                }
+                let d = (spd - self.prev_speed[idx]) as f64;
+                if self.step > tail_from {
+                    diff_sq += d * d;
+                    norm_sq += (spd as f64) * (spd as f64);
+                }
+                self.prev_speed[idx] = spd;
             }
-            let spd = (self.u[idx] * self.u[idx] + self.v[idx] * self.v[idx]).sqrt();
-            if !spd.is_finite() || !self.rho[idx].is_finite() || spd > 0.65 {
-                diverged = true;
-            }
-            if spd > max_speed {
-                max_speed = spd;
-            }
-            let d = (spd - self.prev_speed[idx]) as f64;
-            diff_sq += d * d;
-            norm_sq += (spd as f64) * (spd as f64);
-            self.prev_speed[idx] = spd;
+            self.diverged = diverged;
         }
-        self.diverged = diverged;
 
         let residual = if norm_sq > 1e-18 {
             (diff_sq / norm_sq).sqrt() as f32
@@ -326,52 +333,94 @@ impl CpuLbmSolver {
         let nx = self.config.nx as usize;
         let ny = self.config.ny as usize;
 
-        // West Zou-He velocity inlet (x = 0)
+        // West Zou-He velocity inlet (x = 0). A parabolic profile spans the open
+        // channel from the first fluid row to the opposite wall, matching the
+        // legacy solver; a uniform profile applies u_in everywhere.
+        let parabolic = matches!(self.config.inlet_profile, InletProfile::Parabolic);
+        let mut y_start = 1usize;
+        if parabolic {
+            while y_start + 1 < ny && self.config.solid_mask[y_start * nx] != 0 {
+                y_start += 1;
+            }
+        }
+        let h = (ny - 1 - y_start) as f32;
         for y in 1..ny - 1 {
             let idx = y * nx;
+            if self.config.solid_mask[idx] != 0 {
+                continue;
+            }
+            let u_local = if parabolic && h > 0.0 && y >= y_start {
+                let yy = (y - y_start) as f32;
+                (u_in * 4.0 * yy * (h - yy) / (h * h)).max(0.0)
+            } else {
+                u_in
+            };
             let base = idx * NUM_DIRS;
             let r = (self.f[base]
                 + self.f[base + 2]
                 + self.f[base + 4]
                 + 2.0 * (self.f[base + 3] + self.f[base + 6] + self.f[base + 7]))
-                / (1.0 - u_in).max(0.1);
-            self.f[base + 1] = self.f[base + 3] + (2.0 / 3.0) * r * u_in;
+                / (1.0 - u_local).max(0.1);
+            self.f[base + 1] = self.f[base + 3] + (2.0 / 3.0) * r * u_local;
             self.f[base + 5] = self.f[base + 7]
                 - 0.5 * (self.f[base + 2] - self.f[base + 4])
-                + (1.0 / 6.0) * r * u_in;
+                + (1.0 / 6.0) * r * u_local;
             self.f[base + 8] = self.f[base + 6]
                 + 0.5 * (self.f[base + 2] - self.f[base + 4])
-                + (1.0 / 6.0) * r * u_in;
-            self.u[idx] = u_in;
+                + (1.0 / 6.0) * r * u_local;
+            self.u[idx] = u_local;
             self.v[idx] = 0.0;
             self.rho[idx] = r;
         }
 
-        // East zero-gradient outflow (x = nx - 1)
+        // East outlet (x = nx - 1). Only the populations arriving from outside
+        // need prescribing: directions with cx = -1, which is 3, 6 and 7. They are
+        // taken from the neighbouring interior node so mass leaves the domain
+        // instead of reflecting back into it.
+        let leftward = [3usize, 6, 7];
         for y in 1..ny - 1 {
-            let dst = (y * nx + (nx - 1)) * NUM_DIRS;
+            let idx = y * nx + (nx - 1);
+            if self.config.solid_mask[idx] != 0 {
+                continue;
+            }
+            let dst = idx * NUM_DIRS;
             let src = (y * nx + (nx - 2)) * NUM_DIRS;
-            for i in 0..NUM_DIRS {
+            for &i in &leftward {
                 self.f[dst + i] = self.f[src + i];
             }
-            self.u[y * nx + (nx - 1)] = self.u[y * nx + (nx - 2)];
-            self.v[y * nx + (nx - 1)] = self.v[y * nx + (nx - 2)];
-            self.rho[y * nx + (nx - 1)] = self.rho[y * nx + (nx - 2)];
         }
 
-        // North & South free-slip walls
-        for x in 0..nx {
-            let s_idx = x;
-            let n_idx = (ny - 1) * nx + x;
-            self.f[s_idx * NUM_DIRS + 2] = self.f[s_idx * NUM_DIRS + 4];
-            self.f[s_idx * NUM_DIRS + 5] = self.f[s_idx * NUM_DIRS + 8];
-            self.f[s_idx * NUM_DIRS + 6] = self.f[s_idx * NUM_DIRS + 7];
-            self.v[s_idx] = 0.0;
+        // North and South boundaries. External-flow cases keep the free-slip
+        // treatment so the far field does not add artificial blockage; confined
+        // internal cases (backward-facing step, orifice) need a true no-slip wall
+        // so wall shear, separation and reattachment are physically meaningful.
+        if self.config.no_slip_walls {
+            // No override. Streaming already applies standard bounce-back at the
+            // domain boundaries, which reproduces a no-slip wall; the legacy
+            // solver relies on the same mechanism for the confined channel cases.
+            for y in [0, ny - 1] {
+                for x in 0..nx {
+                    let idx = y * nx + x;
+                    if self.config.solid_mask[idx] != 0 {
+                        continue;
+                    }
+                    self.v[idx] = 0.0;
+                }
+            }
+        } else {
+            for x in 0..nx {
+                let s_idx = x;
+                let n_idx = (ny - 1) * nx + x;
+                self.f[s_idx * NUM_DIRS + 2] = self.f[s_idx * NUM_DIRS + 4];
+                self.f[s_idx * NUM_DIRS + 5] = self.f[s_idx * NUM_DIRS + 8];
+                self.f[s_idx * NUM_DIRS + 6] = self.f[s_idx * NUM_DIRS + 7];
+                self.v[s_idx] = 0.0;
 
-            self.f[n_idx * NUM_DIRS + 4] = self.f[n_idx * NUM_DIRS + 2];
-            self.f[n_idx * NUM_DIRS + 7] = self.f[n_idx * NUM_DIRS + 6];
-            self.f[n_idx * NUM_DIRS + 8] = self.f[n_idx * NUM_DIRS + 5];
-            self.v[n_idx] = 0.0;
+                self.f[n_idx * NUM_DIRS + 4] = self.f[n_idx * NUM_DIRS + 2];
+                self.f[n_idx * NUM_DIRS + 7] = self.f[n_idx * NUM_DIRS + 6];
+                self.f[n_idx * NUM_DIRS + 8] = self.f[n_idx * NUM_DIRS + 5];
+                self.v[n_idx] = 0.0;
+            }
         }
     }
 

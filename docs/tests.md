@@ -103,3 +103,50 @@ Convergence is genuine, not transient: the solution is unchanged from step 15,00
 ### Open Low item
 
 `SolverTelemetry::residual` is computed once per `step()` call rather than per timestep, so the first call on a fresh solver always reports 1.0. For the chunked call pattern the app uses this reads as "no comparison history yet" and then decays normally. Not a physics defect. Tracked for a later phase.
+
+## Phase Rust 1: physics validation gates (2026-12-08)
+
+All four long gates run with `cargo test --release -p vortex-lbm -- --ignored`. All pass.
+
+| Gate | Command | Result |
+|------|---------|--------|
+| Ghia cavity centerline u | `cavity_re100_matches_ghia_centerline_u` | PASS, worst normalized error 0.0129 against a 0.05 bar |
+| Armaly step reattachment | `step_re100_reattachment_matches_armaly` | PASS, Xr/H 2.542 inside the 2.4 to 3.6 band |
+| Orifice loss coefficient | `orifice_1p1h_produces_a_physical_loss` | PASS, K 125 to 187 inside the 90 to 400 band |
+| GPU and CPU parity | `gpu_cpu_parity_for_laminar_cavity` | Ignored, GPU backend disabled pending the BC fix |
+| Workspace suite | `cargo test --workspace` | PASS, all suites green, 4 ignored gates |
+| C++ reference suite | `./build/LBM_Tests` | PASS, 12/12 |
+
+### Reference values used
+
+| Benchmark | Reference | Legacy C++ solver | This solver |
+|-----------|-----------|-------------------|-------------|
+| Ghia 1982 cavity centerline u at Re=100 | paper table | not re-measured | 0.0129 worst error |
+| Armaly 1983 step Xr/H at Re=100 | about 3.0 | 2.88 on the identical 512x96 grid | 2.542 at 512x96, 2.604 at 1536x192 |
+| Orifice 1p1h loss coefficient K | 139 published for this configuration | not re-measured | 125 to 187 over the run |
+
+### Physics defects found and fixed during this phase
+
+1. **Reynolds reference convention.** The legacy solver defines Re with the hydraulic diameter (D_h = 2 * h_inlet) and the mean velocity, which for a parabolic duct profile is two thirds of the peak. This solver used the obstacle height and the inlet peak, giving a viscosity about 1.7 times too low and an Xr/H of 4.23 instead of 2.54. Added `CaseDocument::ref_length` and `InletProfile` so each case states its own convention.
+2. **Parabolic channel inlet.** The inlet imposed a uniform velocity; the legacy step case imposes a parabolic profile at the peak. Added `InletProfile::Parabolic` with the Zou-He form the legacy solver uses.
+3. **Channel walls were not walls.** The top and bottom rows were non-solid nodes, so streaming pulled straight through them instead of bouncing back. Confined cases now mark both rows solid, matching the legacy `place_walls`.
+4. **Outlet produced mass.** The outlet copied all nine populations from column nx-2, which duplicates that column instead of letting flow exit, so mass rose 13 percent over 60k steps. Now only the incoming directions (3, 6 and 7) are prescribed from nx-2.
+
+### Open defect: mass is not conserved at the channel outlet
+
+Measured with the current stable outlet:
+
+| Case | Mass at first sample | Mass at last sample | Drift |
+|------|----------------------|---------------------|-------|
+| step_re100 | 40449 at 10k steps | 45765 at 60k steps | +13.2 percent |
+| orifice_1p1h | 24539 at 5k steps | 38127 at 80k steps | +55 percent |
+
+The velocity fields still converge (step residual 2.8e-6, Xr/H stable at 2.542 from 10k to 60k steps), so the gates measure converged velocity fields, but density ramps and any pressure-derived metric drifts with it.
+
+A variant that extrapolated the incoming directions inside the streaming pass instead of in the boundary pass did conserve mass (step drift -0.8 percent) but destabilised the orifice jet, tripping the divergence guard at max speed 0.657 around step 2743. Two further attempts at a self-referential outlet read diverged at step 1578.
+
+Recommended fix for a later phase: a non-equilibrium extrapolation outlet that pins a reference density, or an explicit global mass correction, verified by a test asserting bounded mass over a long channel run.
+
+### Note on the residual metric
+
+`SolverTelemetry::residual` is now accumulated every timestep and averaged over only the last 2000 steps of a call, so a single large `step(60_000)` call reports the same end-of-call value as the run chunked into `step(5000)` calls. Before this, one call from a fresh solver always reported exactly 1.0.

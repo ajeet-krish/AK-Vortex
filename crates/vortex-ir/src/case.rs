@@ -26,6 +26,30 @@ impl SolverBackend {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WallTreatment {
+    FreeSlip,
+    NoSlip,
+}
+
+impl Default for WallTreatment {
+    fn default() -> Self {
+        WallTreatment::FreeSlip
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InletProfile {
+    Uniform,
+    Parabolic,
+}
+
+impl Default for InletProfile {
+    fn default() -> Self {
+        InletProfile::Uniform
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FluidParams {
     pub reynolds: f64,
@@ -61,6 +85,14 @@ pub struct CaseDocument {
     pub fluid: FluidParams,
     pub geometry: Vec<GeometryEntity>,
     pub boundaries: Vec<BoundaryCondition>,
+    #[serde(default)]
+    pub wall_treatment: WallTreatment,
+    #[serde(default)]
+    pub inlet_profile: InletProfile,
+    /// Physical length used as the Reynolds reference (hydraulic diameter or
+    /// channel height). `None` derives it from the obstacle geometry as before.
+    #[serde(default)]
+    pub ref_length: Option<f64>,
 }
 
 impl CaseDocument {
@@ -122,6 +154,9 @@ impl CaseDocument {
                     kind: BoundaryKind::NoSlipWall,
                 },
             ],
+            wall_treatment: WallTreatment::FreeSlip,
+            inlet_profile: InletProfile::Uniform,
+            ref_length: None,
         }
     }
 
@@ -163,6 +198,9 @@ impl CaseDocument {
                     kind: BoundaryKind::NoSlipWall,
                 },
             ],
+            wall_treatment: WallTreatment::FreeSlip,
+            inlet_profile: InletProfile::Uniform,
+            ref_length: None,
         }
     }
 
@@ -225,6 +263,9 @@ impl CaseDocument {
                     kind: BoundaryKind::PressureOutlet { p_gauge: 0.0 },
                 },
             ],
+            wall_treatment: WallTreatment::FreeSlip,
+            inlet_profile: InletProfile::Uniform,
+            ref_length: None,
         }
     }
 
@@ -235,10 +276,10 @@ impl CaseDocument {
             dimension: Dimension::D2,
             backend: SolverBackend::GpuLbm,
             grid: DomainGrid {
-                nx: 256,
+                nx: 512,
                 ny: 96,
                 nz: 1,
-                lx: 4.0,
+                lx: 8.0,
                 ly: 1.0,
                 lz: 0.0,
             },
@@ -247,14 +288,17 @@ impl CaseDocument {
                 mach: 0.05,
                 gamma: 1.4,
                 t_ref: 300.0,
-                u_inflow: 0.08,
+                u_inflow: 0.1,
             },
             geometry: vec![GeometryEntity {
                 id: "geo-step-1".to_string(),
-                name: "Step".to_string(),
+                name: "Upstream Raised Floor".to_string(),
                 visible: true,
+                // Solid on the floor from x=0 to x=2.0 (lattice 0..128, rows 0..47),
+                // corner at lattice x=128, floor drops to y=0 downstream. The inlet
+                // channel is 48 cells tall and expands to the full 96-cell domain.
                 kind: GeometryKind::Rectangle {
-                    origin: Point2::new(2.0, 0.0),
+                    origin: Point2::new(0.0, 0.0),
                     width: 2.0,
                     height: 0.5,
                 },
@@ -265,7 +309,7 @@ impl CaseDocument {
                     name: "West Inlet".to_string(),
                     target_patch: "west".to_string(),
                     kind: BoundaryKind::VelocityInlet {
-                        velocity: [0.08, 0.0, 0.0],
+                        velocity: [0.1, 0.0, 0.0],
                     },
                 },
                 BoundaryCondition {
@@ -281,6 +325,10 @@ impl CaseDocument {
                     kind: BoundaryKind::SlipWall,
                 },
             ],
+            wall_treatment: WallTreatment::NoSlip,
+            inlet_profile: InletProfile::Parabolic,
+            // Reynolds reference is the hydraulic diameter D_h = 2 * h_inlet, matching the legacy solver.
+            ref_length: Some(1.0),
         }
     }
 
@@ -303,17 +351,19 @@ impl CaseDocument {
                 mach: 0.05,
                 gamma: 1.4,
                 t_ref: 300.0,
-                u_inflow: 0.05,
+                u_inflow: 0.025,
             },
             geometry: vec![
+                // Gap of 0.125 of the channel height matches the legacy hole_width = NY/8;
+                // plate thickness 4 cells matches plate_thickness = max(4, ds).
                 GeometryEntity {
                     id: "geo-orifice-upper".to_string(),
                     name: "Upper Plate".to_string(),
                     visible: true,
                     kind: GeometryKind::Rectangle {
-                        origin: Point2::new(1.0, 0.6),
-                        width: 0.1,
-                        height: 0.4,
+                        origin: Point2::new(1.0, 0.5625),
+                        width: 0.046875,
+                        height: 0.4375,
                     },
                 },
                 GeometryEntity {
@@ -322,8 +372,8 @@ impl CaseDocument {
                     visible: true,
                     kind: GeometryKind::Rectangle {
                         origin: Point2::new(1.0, 0.0),
-                        width: 0.1,
-                        height: 0.4,
+                        width: 0.046875,
+                        height: 0.4375,
                     },
                 },
             ],
@@ -333,7 +383,7 @@ impl CaseDocument {
                     name: "West Inlet".to_string(),
                     target_patch: "west".to_string(),
                     kind: BoundaryKind::VelocityInlet {
-                        velocity: [0.05, 0.0, 0.0],
+                        velocity: [0.025, 0.0, 0.0],
                     },
                 },
                 BoundaryCondition {
@@ -349,6 +399,10 @@ impl CaseDocument {
                     kind: BoundaryKind::SlipWall,
                 },
             ],
+            wall_treatment: WallTreatment::NoSlip,
+            inlet_profile: InletProfile::Uniform,
+            // The legacy solver uses the full channel height as the Reynolds reference.
+            ref_length: Some(1.0),
         }
     }
 }

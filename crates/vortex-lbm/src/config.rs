@@ -1,5 +1,6 @@
 use vortex_ir::{
-    generate_naca4_points, BoundaryKind, CaseDocument, GeometryKind, Point2,
+    generate_naca4_points, BoundaryKind, CaseDocument, GeometryKind, InletProfile, Point2,
+    WallTreatment,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub struct LbmConfig {
     pub mode: CaseMode,
     pub solid_mask: Vec<u8>,
     pub char_length: f32,
+    pub no_slip_walls: bool,
+    pub inlet_profile: InletProfile,
 }
 
 impl LbmConfig {
@@ -113,9 +116,32 @@ impl LbmConfig {
             char_length = (ny.saturating_sub(2) as f32).max(8.0);
         }
 
+        // Confined internal channels prescribe no-slip on the top and bottom
+        // rows, matching the legacy solver which marks both rows as solid
+        // obstacles so streaming bounces back against them.
+        if case.wall_treatment == vortex_ir::WallTreatment::NoSlip {
+            for x in 0..nx {
+                solid_mask[x as usize] = 1;
+                solid_mask[((ny - 1) * nx + x) as usize] = 1;
+            }
+        }
+
+        // A per-case Reynolds reference length (hydraulic diameter or channel
+        // height) takes precedence over the geometry-derived value, so the
+        // viscosity matches the legacy solver's convention.
+        if let Some(ref_len) = case.ref_length {
+            char_length = (ref_len / ly * ny as f64).max(4.0) as f32;
+        }
+
         let re = (case.fluid.reynolds as f32).max(1.0);
         let u_inflow = (case.fluid.u_inflow as f32).clamp(0.02, 0.12);
-        let nu = u_inflow * char_length / re;
+        // A parabolic duct profile has u_mean = (2/3) * u_peak; Reynolds number
+        // is defined on the mean velocity, while u_inflow stays the inlet peak.
+        let ref_u = match case.inlet_profile {
+            InletProfile::Parabolic => u_inflow * (2.0 / 3.0),
+            InletProfile::Uniform => u_inflow,
+        };
+        let nu = ref_u * char_length / re;
         let tau = (0.5 + 3.0 * nu).max(0.515);
         let use_les = tau < 0.55;
 
@@ -130,6 +156,8 @@ impl LbmConfig {
             mode,
             solid_mask,
             char_length,
+            no_slip_walls: case.wall_treatment == WallTreatment::NoSlip,
+            inlet_profile: case.inlet_profile,
         }
     }
 }

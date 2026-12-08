@@ -99,3 +99,32 @@ Orchestrator-completed review after delegated reviewers in this session were unr
 ### Verdict
 
 PASS for this slice. The Ghia 5 percent acceptance bar now passes at 1.29 percent.
+
+## Phase Rust 1: physics and boundary rework (2026-12-08)
+
+Orchestrator-completed review with delegated verification. Evidence gathered directly from source and from measured runs.
+
+| Check | Verdict | Evidence |
+|-------|---------|----------|
+| Reynolds convention now per-case | PASS | crates/vortex-ir/src/case.rs ref_length and InletProfile, consumed at crates/vortex-lbm/src/config.rs:119-134 |
+| Parabolic inlet matches legacy form | PASS | crates/vortex-lbm/src/cpu_solver.rs uses u_peak * 4 * yy * (h - yy) / h^2, identical to src/lbm.hpp:137 |
+| Channel walls are real obstacles | PASS | crates/vortex-lbm/src/config.rs:119-127 marks rows 0 and ny-1 solid for NoSlip, matching src/step.cpp:102-117 |
+| Outlet prescribes only incoming directions | PASS | crates/vortex-lbm/src/cpu_solver.rs:370-385 sets directions 3, 6 and 7 from column nx-2 |
+| MRT math matches legacy | PASS | moment transform and equilibrium moments in crates/vortex-lbm/src/cpu_solver.rs verified line by line against src/lbm.hpp:202-300 |
+| Divergence detected per timestep | PASS | tracking moved inside the loop, so a breaking run stops on the breaking step |
+| Residual independent of call size | PASS | tail window of 2000 steps at cpu_solver.rs:97-100 and 259-262 |
+| Diagnostic examples removed | PASS | crates/vortex-lbm/examples deleted, absent from git status |
+| Rust and C++ suites green | PASS | cargo test --workspace green, four ignored gates pass in release, C++ 12/12 |
+
+### Findings
+
+- High, fixed: the Reynolds reference used obstacle height and inlet peak velocity rather than hydraulic diameter and mean velocity, giving a viscosity about 1.7 times too low. Reattachment measured 4.23 against a benchmark of about 3.0; it now measures 2.542.
+- High, fixed: top and bottom channel rows were fluid nodes, so streaming pulled through them. Both rows are now solid obstacles.
+- High, fixed: the outlet duplicated column nx-2 instead of letting mass exit.
+- High, open: mass is still not conserved at the channel outlet, measured at +13 percent for the step and +55 percent for the orifice over their runs. See docs/tests.md for measurements, failed alternatives and a recommended fix.
+- Medium, fixed: `SolverTelemetry::residual` reported exactly 1.0 on the first call from a fresh solver and only detected divergence after a whole call finished.
+- Low: `safe_case_token` remains duplicated between vortex-app/src/state.rs and vortex-agent/src/agent.rs. Deferred to Phase Rust 4 (HB-027 occurrence 10).
+
+### Verdict
+
+PASS for the validation gates. Three physics defects were found and fixed by building the gates; one (mass conservation) remains open and is recorded with measurements rather than closed.

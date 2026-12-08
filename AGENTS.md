@@ -33,7 +33,8 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 | 9 | C++ cleanup + body-fitted grid + orifice plate recovery | **Completed** |
 | 10 | Divergence detection + Python plot quality + mesh shape GUI | **Completed** |
 | Rust 0 | Rust workspace audit, correctness gate, Tauri feature freeze | **Completed** |
-| Rust 1 | Core run parity (cavity, step, orifice) | In Progress |
+| Rust 1 | Physics validation gates (Ghia, Armaly, ISO orifice) | **Completed** |
+| Rust 1b | App run control (cancel UI, status, system info) | In Progress |
 
 ### Desktop App Status
 
