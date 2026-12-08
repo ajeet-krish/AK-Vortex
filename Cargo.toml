@@ -4,6 +4,8 @@ members = [
     "crates/vortex-ir",
     "crates/vortex-lbm",
     "crates/vortex-openfoam",
+    "crates/vortex-pinn",
+    "crates/vortex-agent",
     "crates/vortex-render",
     "crates/vortex-app",
 ]

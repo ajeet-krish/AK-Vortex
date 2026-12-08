@@ -43,8 +43,8 @@ The agent operates via a typed tool registry over `CaseDocument`:
 Supports BYOK providers (Claude, Gemini, OpenAI, and local Ollama).
 
 ## 6. Phased Migration Plan
-- **Phase 1 (Current):** Lock `DESIGN.md` + `ARCHITECTURE_V2.md`, scaffold Cargo workspace (`vortex-ir`, `vortex-render`, `vortex-app`), build the SolidCraft Hybrid Shell in GPUI with `wgpu` viewport, colormaps, camera controls, `Cmd+K` palette, and `Cmd+J` Navier Agent drawer.
-- **Phase 2:** Implement `vortex-lbm` (`wgpu` WGSL + `rayon` fallback) and validate against Ghia cavity, Armaly step, and cylinder benchmarks.
-- **Phase 3:** Add STL/STEP/SVG/DXF CAD import and interactive per-edge/per-face BC assignment.
-- **Phase 4:** Implement `vortex-openfoam` (Docker/OrbStack + SSH) and 3D VTU slice/iso-surface rendering.
-- **Phase 5:** Wire live `vortex-agent` tool loop and `vortex-pinn` ONNX inference.
+- **Phase 1 (Completed):** Lock `DESIGN.md` + `ARCHITECTURE_V2.md`, scaffold Cargo workspace (`vortex-ir`, `vortex-render`, `vortex-app`), build the SolidCraft Hybrid Shell in GPUI with `wgpu` viewport, colormaps, camera controls, `Cmd+K` palette, and `Cmd+J` Navier Agent drawer.
+- **Phase 2 (Completed):** Implement `vortex-lbm` (`wgpu` WGSL + `rayon` fallback) and validate against cavity and cylinder benchmarks with live viewport integration.
+- **Phase 3 (Completed):** Add STL/SVG/DXF/STEP CAD import, interactive geometry/BC editing, and native PNG export.
+- **Phase 4 (Completed):** Implement `vortex-openfoam` (case generator, Docker/OrbStack + SSH runner, residual log parser) and VTK structured-points interop.
+- **Phase 5 (Completed):** Wire `vortex-pinn` Fourier-PINN surrogate inference and `vortex-agent` Navier-style BYOK CFD Agent tool loop into `vortex-app`.

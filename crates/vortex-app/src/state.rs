@@ -3,6 +3,7 @@ use std::sync::Arc;
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
+use vortex_agent::CfdAgent;
 use vortex_ir::{
     BoundaryKind, CaseDocument, Colormap, FieldKind, FieldSnapshot, GeometryEntity, GeometryKind,
     Point2, SolverBackend, SolverTelemetry,
@@ -75,6 +76,7 @@ pub struct WorkbenchState {
     pub renderer: ViewportRenderer,
     pub rendered_image: Option<Arc<RenderImage>>,
     pub console_logs: Vec<String>,
+    pub agent: CfdAgent,
     pub agent_messages: Vec<AgentMessage>,
 }
 
@@ -121,6 +123,7 @@ impl WorkbenchState {
                     telemetry.max_speed, telemetry.cd, telemetry.residual
                 ),
             ],
+            agent: CfdAgent::default(),
             agent_messages: vec![
                 AgentMessage {
                     role: "user".to_string(),
@@ -208,6 +211,77 @@ impl WorkbenchState {
             name,
             backend.label()
         ));
+        if backend == SolverBackend::PinnSurrogate {
+            self.run_pinn_surrogate();
+        }
+    }
+
+    pub fn run_pinn_surrogate(&mut self) {
+        let snap = vortex_pinn::predict_case_surrogate(self.active_case());
+        let max_v = snap.speed.iter().copied().fold(0.0f32, f32::max);
+        self.last_snapshot = Some(snap);
+        self.frame_step = 0;
+        self.telemetry = SolverTelemetry {
+            step: 0,
+            max_speed: max_v,
+            residual: 0.0,
+            cd: 0.0,
+            cl: 0.0,
+            diverged: false,
+            backend: "PINN Surrogate".to_string(),
+        };
+        self.console_logs.push(format!(
+            "[pinn] Evaluated Fourier-PINN surrogate (max |V|={max_v:.4})"
+        ));
+        self.refresh_viewport();
+    }
+
+    pub fn cycle_agent_provider(&mut self) {
+        self.agent.provider = self.agent.provider.next();
+        self.console_logs.push(format!(
+            "[agent] Provider set to {}",
+            self.agent.provider.label()
+        ));
+    }
+
+    pub fn run_agent_prompt(&mut self, prompt: &str) {
+        self.agent_messages.push(AgentMessage {
+            role: "user".to_string(),
+            text: prompt.to_string(),
+            tool_calls: vec![],
+            metrics: vec![],
+        });
+
+        let idx = self.active_case_idx;
+        let resp = self.agent.handle_prompt(prompt, &mut self.cases[idx]);
+
+        if let Some(snap) = resp.snapshot {
+            self.last_snapshot = Some(snap);
+        }
+        if let Some(tel) = resp.telemetry {
+            self.frame_step = tel.step;
+            self.telemetry = tel;
+        }
+        self.agent_messages.push(AgentMessage {
+            role: "agent".to_string(),
+            text: resp.narrative.clone(),
+            tool_calls: resp
+                .tool_calls
+                .into_iter()
+                .map(|t| AgentToolCall {
+                    label: t.label,
+                    detail: t.detail,
+                })
+                .collect(),
+            metrics: resp.metrics,
+        });
+        if self.agent_messages.len() > 8 {
+            let drain = self.agent_messages.len() - 8;
+            self.agent_messages.drain(0..drain);
+        }
+        self.console_logs
+            .push(format!("[agent] {}", resp.narrative));
+        self.refresh_viewport();
     }
 
     pub fn toggle_geometry_visibility(&mut self, entity_id: &str) {

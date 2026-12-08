@@ -154,7 +154,7 @@ pub fn render_agent_drawer(
                         })
                 })),
         )
-        // Composer Footer (BYOK Model Badge)
+        // Composer Footer (Quick Agent Prompts + BYOK Model Selector)
         .child(
             div()
                 .p(px(10.0))
@@ -165,16 +165,51 @@ pub fn render_agent_drawer(
                 .gap(px(6.0))
                 .child(
                     div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(4.0))
+                        .children(
+                            [
+                                ("Re=250 PINN", "set Re to 250 and run PINN surrogate"),
+                                ("+NACA 4412", "add NACA 4412 airfoil and run LBM"),
+                                ("OpenFOAM", "export OpenFOAM case"),
+                                ("Diagnose", "diagnose flow regime"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (label, prompt))| {
+                                div()
+                                    .id(("agent-chip", i))
+                                    .px(px(7.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(BG_SURFACE))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_HAIRLINE))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(INK_PRIMARY))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(BG_HOVER)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.state.run_agent_prompt(prompt);
+                                        cx.notify();
+                                    }))
+                                    .child(label)
+                            }),
+                        ),
+                )
+                .child(
+                    div()
                         .px(px(10.0))
-                        .py(px(8.0))
+                        .py(px(7.0))
                         .rounded(px(6.0))
                         .bg(rgb(BG_SURFACE))
                         .border_1()
                         .border_color(rgb(BORDER_HAIRLINE))
-                        .text_size(px(12.0))
+                        .text_size(px(11.0))
                         .text_color(rgb(INK_MUTED))
                         .child(format!(
-                            "Ask CFD Agent about {} (BYOK tools ready in Phase 5)...",
+                            "Active case: {} (click a chip above to run tool loop)",
                             active_case.name
                         )),
                 )
@@ -186,8 +221,25 @@ pub fn render_agent_drawer(
                         .font_family(FONT_MONO)
                         .text_size(px(10.0))
                         .text_color(rgb(INK_MUTED))
-                        .child("Provider: BYOK (Claude / Gemini / OpenAI / Ollama)")
-                        .child("Tools: IR + Solver"),
+                        .child(
+                            div()
+                                .id("provider-cycle-btn")
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(rgb(BG_SURFACE))
+                                .border_1()
+                                .border_color(rgb(BORDER_HAIRLINE))
+                                .cursor_pointer()
+                                .text_color(rgb(INK_SECONDARY))
+                                .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(INK_PRIMARY)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.cycle_agent_provider();
+                                    cx.notify();
+                                }))
+                                .child(format!("Provider: {}", state.agent.provider.label())),
+                        )
+                        .child("Tools: IR + LBM + PINN + OF"),
                 ),
         )
 }

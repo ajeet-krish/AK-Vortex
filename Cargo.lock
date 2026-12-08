@@ -6117,15 +6117,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vortex-agent"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vortex-ir",
+ "vortex-lbm",
+ "vortex-openfoam",
+ "vortex-pinn",
+]
+
+[[package]]
 name = "vortex-app"
 version = "2.0.0-alpha.1"
 dependencies = [
  "gpui",
  "image",
  "smallvec",
+ "vortex-agent",
  "vortex-ir",
  "vortex-lbm",
  "vortex-openfoam",
+ "vortex-pinn",
  "vortex-render",
 ]
 
@@ -6152,6 +6166,16 @@ dependencies = [
 name = "vortex-openfoam"
 version = "2.0.0-alpha.1"
 dependencies = [
+ "serde",
+ "serde_json",
+ "vortex-ir",
+]
+
+[[package]]
+name = "vortex-pinn"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "rayon",
  "serde",
  "serde_json",
  "vortex-ir",

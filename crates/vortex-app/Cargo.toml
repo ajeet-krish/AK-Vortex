@@ -8,6 +8,8 @@ gpui.workspace = true
 vortex-ir = { path = "../vortex-ir" }
 vortex-lbm = { path = "../vortex-lbm" }
 vortex-openfoam = { path = "../vortex-openfoam" }
+vortex-pinn = { path = "../vortex-pinn" }
+vortex-agent = { path = "../vortex-agent" }
 vortex-render = { path = "../vortex-render" }
 image.workspace = true
 smallvec.workspace = true
