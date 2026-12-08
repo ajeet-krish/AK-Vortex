@@ -30,3 +30,6 @@ test_c_api
 
 # graphify cache
 graphify-out/
+
+# Cargo build output (pure Rust workspace)
+target/

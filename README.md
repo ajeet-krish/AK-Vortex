@@ -191,10 +191,9 @@ git clone https://github.com/ajeet-krish/AK-Vortex.git
 cd AK-Vortex
 cmake -B build && cmake --build build -j$(sysctl -n hw.ncpu)
 
-# Run the test suite (44 tests)
-./build/LBM_Tests               # 12/12
-./build/Compressible_Tests      # 18/18
-./build/BodyFittedGrid_Tests    # 14/14
+# Run the test suite (26 tests)
+./build/LBM_Tests           # 12/12
+./build/BodyFittedGrid_Tests # 14/14
 
 # Run reference simulations
 ./build/LBM_Cavity 100      # Lid-driven cavity Re=100
