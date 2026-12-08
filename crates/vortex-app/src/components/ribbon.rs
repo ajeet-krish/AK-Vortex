@@ -233,6 +233,10 @@ pub fn render_ribbon(state: &WorkbenchState, cx: &mut Context<WorkbenchApp>) -> 
                                 }
                                 cx.notify();
                             })))
+                            .child(ribbon_action_btn("solve-openfoam", "Export OpenFOAM", cx.listener(|this, _, _, cx| {
+                                let _ = this.state.export_openfoam_case();
+                                cx.notify();
+                            })))
                             .child(ribbon_action_btn("solve-reset", "Reset", cx.listener(|this, _, _, cx| {
                                 this.state.reset_active_solver();
                                 cx.notify();
@@ -241,6 +245,10 @@ pub fn render_ribbon(state: &WorkbenchState, cx: &mut Context<WorkbenchApp>) -> 
                         .when(state.active_ribbon_tab == RibbonTab::Post, |el| {
                             el.child(ribbon_action_btn("export-png", "Export PNG", cx.listener(|this, _, _, cx| {
                                 let _ = this.state.export_viewport_png();
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("export-vtk", "Export VTK", cx.listener(|this, _, _, cx| {
+                                let _ = this.state.export_vtk();
                                 cx.notify();
                             })))
                         })

@@ -1,0 +1,9 @@
+[package]
+name = "vortex-openfoam"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vortex-ir = { path = "../vortex-ir" }
+serde.workspace = true
+serde_json.workspace = true

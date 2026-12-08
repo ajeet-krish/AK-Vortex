@@ -27,6 +27,8 @@ pub fn render_command_palette(
         ("Camera: Reset Fit (F)", "Camera"),
         ("Toggle CFD Agent Drawer (Cmd+J)", "Panel"),
         ("Toggle Console Dock", "Panel"),
+        ("Export OpenFOAM Case", "Export"),
+        ("Export VTK Field", "Export"),
     ];
 
     div()
@@ -114,6 +116,12 @@ pub fn render_command_palette(
                                                 !this.state.agent_drawer_open
                                         }
                                         12 => this.state.console_open = !this.state.console_open,
+                                        13 => {
+                                            let _ = this.state.export_openfoam_case();
+                                        }
+                                        14 => {
+                                            let _ = this.state.export_vtk();
+                                        }
                                         _ => {}
                                     }
                                     this.state.command_palette_open = false;

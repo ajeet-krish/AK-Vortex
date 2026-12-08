@@ -380,6 +380,41 @@ impl WorkbenchState {
         Ok(path_str)
     }
 
+    pub fn export_openfoam_case(&mut self) -> Result<String, String> {
+        let out_dir = std::path::Path::new("output/v2_exports")
+            .join(format!("{}_openfoam", self.active_case().id));
+        let gen = vortex_openfoam::generate_openfoam_case(self.active_case(), &out_dir)?;
+        let cmd = vortex_openfoam::build_launch_command(
+            &vortex_openfoam::ExecutionTarget::DockerOrbStack {
+                image: "opencfd/openfoam-default:2406".to_string(),
+            },
+            &gen.root_dir,
+            &gen.solver_name,
+        );
+        self.console_logs.push(format!(
+            "[openfoam] Generated {} ({} files) at {}",
+            gen.solver_name,
+            gen.files_written.len(),
+            gen.root_dir.display()
+        ));
+        self.console_logs.push(format!("[openfoam] Run: {cmd}"));
+        Ok(gen.root_dir.to_string_lossy().to_string())
+    }
+
+    pub fn export_vtk(&mut self) -> Result<String, String> {
+        let snap = self
+            .last_snapshot
+            .as_ref()
+            .ok_or_else(|| "No snapshot available to export".to_string())?;
+        let path = std::path::Path::new("output/v2_exports")
+            .join(format!("{}_step{}.vtk", self.active_case().id, self.frame_step));
+        vortex_openfoam::export_vtk_structured_points(snap, &path)?;
+        let path_str = path.to_string_lossy().to_string();
+        self.console_logs
+            .push(format!("[export] Saved VTK to {path_str}"));
+        Ok(path_str)
+    }
+
     pub fn apply_camera_preset(&mut self, preset: CameraPreset) {
         self.camera.apply_preset(preset);
         self.refresh_viewport();

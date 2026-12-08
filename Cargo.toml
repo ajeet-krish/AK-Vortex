@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/vortex-ir",
     "crates/vortex-lbm",
+    "crates/vortex-openfoam",
     "crates/vortex-render",
     "crates/vortex-app",
 ]
