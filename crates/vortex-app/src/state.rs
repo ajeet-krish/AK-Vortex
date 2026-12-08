@@ -3,7 +3,8 @@ use std::sync::Arc;
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
-use vortex_ir::{CaseDocument, Colormap, FieldKind, SolverBackend};
+use vortex_ir::{CaseDocument, Colormap, FieldKind, FieldSnapshot, SolverBackend, SolverTelemetry};
+use vortex_lbm::LbmEngine;
 use vortex_render::{CameraPreset, OrbitCamera, ViewportRenderer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,9 +60,15 @@ pub struct WorkbenchState {
     pub console_open: bool,
     pub command_palette_open: bool,
     pub playing: bool,
-    pub frame_step: u32,
+    pub frame_step: u64,
     pub phase: f32,
     pub camera: OrbitCamera,
+    pub lbm: LbmEngine,
+    pub last_snapshot: Option<FieldSnapshot>,
+    pub telemetry: SolverTelemetry,
+    pub field_min: f32,
+    pub field_max: f32,
+    pub residual_history: Vec<f32>,
     pub renderer: ViewportRenderer,
     pub rendered_image: Option<Arc<RenderImage>>,
     pub console_logs: Vec<String>,
@@ -76,7 +83,11 @@ impl WorkbenchState {
             CaseDocument::supersonic_nozzle(),
         ];
         let renderer = ViewportRenderer::new();
-        let backend_name = renderer.backend_name().to_string();
+        let render_backend = renderer.backend_name().to_string();
+        let mut lbm = LbmEngine::from_case(&cases[0], true);
+        let lbm_backend = lbm.backend_label().to_string();
+        let telemetry = lbm.step(60);
+        let snapshot = lbm.snapshot();
 
         let mut state = Self {
             cases,
@@ -88,15 +99,24 @@ impl WorkbenchState {
             console_open: false,
             command_palette_open: false,
             playing: false,
-            frame_step: 4800,
+            frame_step: telemetry.step,
             phase: 0.4,
             camera: OrbitCamera::default(),
+            lbm,
+            last_snapshot: Some(snapshot),
+            telemetry: telemetry.clone(),
+            field_min: 0.0,
+            field_max: 0.1,
+            residual_history: vec![telemetry.residual],
             renderer,
             rendered_image: None,
             console_logs: vec![
-                format!("[render] Initialized wgpu backend: {}", backend_name),
-                "[ir] Loaded 3 preset CaseDocuments (Cylinder Re=100, Cavity Re=400, Supersonic Nozzle)".to_string(),
-                "[solver] Ready -- GPU-LBM / OpenFOAM / PINN Surrogate IR active".to_string(),
+                format!("[render] Initialized wgpu backend: {}", render_backend),
+                format!("[lbm] Active compute backend: {}", lbm_backend),
+                format!(
+                    "[lbm] Warm-up 60 steps complete: max |V|={:.4}, Cd={:.3}, res={:.2e}",
+                    telemetry.max_speed, telemetry.cd, telemetry.residual
+                ),
             ],
             agent_messages: vec![
                 AgentMessage {
@@ -149,9 +169,18 @@ impl WorkbenchState {
             };
             self.active_field = default_field;
             self.active_colormap = default_field.default_colormap();
+            self.lbm = LbmEngine::from_case(&self.cases[idx], true);
+            let tel = self.lbm.step(60);
+            self.frame_step = tel.step;
+            self.last_snapshot = Some(self.lbm.snapshot());
+            self.residual_history = vec![tel.residual];
+            self.telemetry = tel;
             self.console_logs.push(format!(
-                "[ir] Switched active document to '{}'",
-                self.cases[idx].name
+                "[ir] Switched to '{}' ({}) -- step {} max |V|={:.4}",
+                self.cases[idx].name,
+                self.lbm.backend_label(),
+                self.frame_step,
+                self.telemetry.max_speed
             ));
             self.refresh_viewport();
         }
@@ -196,21 +225,52 @@ impl WorkbenchState {
     }
 
     pub fn step_playback(&mut self) {
-        self.frame_step += 50;
+        let tel = self.lbm.step(50);
+        self.frame_step = tel.step;
         self.phase += 0.35;
+        self.residual_history.push(tel.residual);
+        if self.residual_history.len() > 256 {
+            self.residual_history.remove(0);
+        }
+        self.last_snapshot = Some(self.lbm.snapshot());
+        self.telemetry = tel;
+        self.console_logs.push(format!(
+            "[lbm] step={} | max |V|={:.4} | Cd={:.3} | Cl={:.3} | res={:.2e}",
+            self.telemetry.step,
+            self.telemetry.max_speed,
+            self.telemetry.cd,
+            self.telemetry.cl,
+            self.telemetry.residual
+        ));
         self.refresh_viewport();
     }
 
     pub fn refresh_viewport(&mut self) {
-        let frame = self.renderer.render_case(
-            self.active_case(),
-            self.active_field,
-            self.active_colormap,
-            &self.camera,
-            self.phase,
-            760,
-            460,
-        );
+        let frame = if let Some(ref snap) = self.last_snapshot {
+            let (frame, min_v, max_v) = self.renderer.render_snapshot(
+                snap,
+                self.active_field,
+                self.active_colormap,
+                &self.camera,
+                760,
+                460,
+            );
+            self.field_min = min_v;
+            self.field_max = max_v;
+            frame
+        } else {
+            self.field_min = 0.0;
+            self.field_max = 1.0;
+            self.renderer.render_case(
+                self.active_case(),
+                self.active_field,
+                self.active_colormap,
+                &self.camera,
+                self.phase,
+                760,
+                460,
+            )
+        };
         if let Some(rgba_img) = RgbaImage::from_raw(frame.width, frame.height, frame.rgba) {
             let render_img = RenderImage::new(smallvec![Frame::new(rgba_img)]);
             self.rendered_image = Some(Arc::new(render_img));

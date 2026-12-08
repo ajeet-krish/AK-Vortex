@@ -6124,6 +6124,7 @@ dependencies = [
  "image",
  "smallvec",
  "vortex-ir",
+ "vortex-lbm",
  "vortex-render",
 ]
 
@@ -6133,6 +6134,17 @@ version = "2.0.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "vortex-lbm"
+version = "2.0.0-alpha.1"
+dependencies = [
+ "bytemuck",
+ "pollster 0.4.0",
+ "rayon",
+ "vortex-ir",
+ "wgpu",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 gpui.workspace = true
 vortex-ir = { path = "../vortex-ir" }
+vortex-lbm = { path = "../vortex-lbm" }
 vortex-render = { path = "../vortex-render" }
 image.workspace = true
 smallvec.workspace = true

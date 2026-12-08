@@ -49,3 +49,54 @@ impl Colormap {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FieldSnapshot {
+    pub nx: u32,
+    pub ny: u32,
+    pub step: u64,
+    pub u: Vec<f32>,
+    pub v: Vec<f32>,
+    pub speed: Vec<f32>,
+    pub rho: Vec<f32>,
+    pub pressure: Vec<f32>,
+    pub vorticity: Vec<f32>,
+    pub solid: Vec<u8>,
+}
+
+impl FieldSnapshot {
+    pub fn scalar_slice(&self, field: FieldKind) -> &[f32] {
+        match field {
+            FieldKind::VelocityMag | FieldKind::Mach | FieldKind::Temperature | FieldKind::Scalar => {
+                &self.speed
+            }
+            FieldKind::Pressure => &self.pressure,
+            FieldKind::Vorticity => &self.vorticity,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SolverTelemetry {
+    pub step: u64,
+    pub max_speed: f32,
+    pub residual: f32,
+    pub cd: f32,
+    pub cl: f32,
+    pub diverged: bool,
+    pub backend: String,
+}
+
+impl Default for SolverTelemetry {
+    fn default() -> Self {
+        Self {
+            step: 0,
+            max_speed: 0.0,
+            residual: 0.0,
+            cd: 0.0,
+            cl: 0.0,
+            diverged: false,
+            backend: "Uninitialized".to_string(),
+        }
+    }
+}

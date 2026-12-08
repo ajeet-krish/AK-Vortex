@@ -5,7 +5,7 @@ pub mod geometry;
 
 pub use boundary::{BoundaryCondition, BoundaryKind};
 pub use case::{CaseDocument, Dimension, DomainGrid, FluidParams, SolverBackend};
-pub use field::{Colormap, FieldKind};
+pub use field::{Colormap, FieldKind, FieldSnapshot, SolverTelemetry};
 pub use geometry::{
     generate_naca4_points, GeometryEntity, GeometryKind, MeshFormat, Point2, Point3,
 };

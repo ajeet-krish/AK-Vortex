@@ -71,8 +71,8 @@ impl CaseDocument {
             dimension: Dimension::D2,
             backend: SolverBackend::GpuLbm,
             grid: DomainGrid {
-                nx: 640,
-                ny: 256,
+                nx: 256,
+                ny: 100,
                 nz: 1,
                 lx: 2.5,
                 ly: 1.0,
@@ -132,8 +132,8 @@ impl CaseDocument {
             dimension: Dimension::D2,
             backend: SolverBackend::PinnSurrogate,
             grid: DomainGrid {
-                nx: 256,
-                ny: 256,
+                nx: 128,
+                ny: 128,
                 nz: 1,
                 lx: 1.0,
                 ly: 1.0,
@@ -173,8 +173,8 @@ impl CaseDocument {
             dimension: Dimension::D2,
             backend: SolverBackend::OpenFoam,
             grid: DomainGrid {
-                nx: 800,
-                ny: 400,
+                nx: 320,
+                ny: 160,
                 nz: 1,
                 lx: 4.0,
                 ly: 2.0,

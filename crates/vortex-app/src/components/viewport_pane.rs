@@ -69,7 +69,21 @@ pub fn render_viewport_pane(
                 )
                 .child(format!("Re {:.0}", case.fluid.reynolds))
                 .child(format!("Ma {:.2}", case.fluid.mach))
-                .child(format!("Step {}", state.frame_step)),
+                .child(format!("Step {}", state.frame_step))
+                .child(format!("|V| {:.4}", state.telemetry.max_speed))
+                .child(format!("Cd {:.3}", state.telemetry.cd))
+                .child(format!("Res {:.1e}", state.telemetry.residual))
+                .when(state.telemetry.diverged, |el| {
+                    el.child(
+                        div()
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .rounded(px(3.0))
+                            .bg(rgb(DANGER))
+                            .text_color(rgb(INK_PRIMARY))
+                            .child("DIVERGED"),
+                    )
+                }),
         )
         // Top-Right 3D Orientation Gizmo
         .child(
@@ -121,7 +135,7 @@ pub fn render_viewport_pane(
                 .font_family(FONT_MONO)
                 .text_size(px(10.0))
                 .text_color(rgb(INK_SECONDARY))
-                .child("1.00")
+                .child(format!("{:.3}", state.field_max))
                 .child(
                     div()
                         .flex()
@@ -133,7 +147,7 @@ pub fn render_viewport_pane(
                             div().w(px(12.0)).h(px(10.0)).bg(rgb(hex))
                         })),
                 )
-                .child("0.00")
+                .child(format!("{:.3}", state.field_min))
                 .child(
                     div()
                         .text_color(rgb(INK_PRIMARY))

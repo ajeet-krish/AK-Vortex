@@ -70,10 +70,11 @@ pub fn render_console_dock(
                                 )
                                 .child(if state.playing { "Playing" } else { "Ready" }),
                         )
-                        .child(format!("GPU: {}", state.renderer.backend_name()))
+                        .child(format!("LBM: {}", state.lbm.backend_label()))
+                        .child(format!("Step: {}", state.telemetry.step))
+                        .child(format!("Res: {:.2e}", state.telemetry.residual))
                         .child(format!("Grid: {}x{}", case.grid.nx, case.grid.ny))
-                        .child(format!("Re: {:.0}", case.fluid.reynolds))
-                        .child(format!("Ma: {:.2}", case.fluid.mach)),
+                        .child(format!("Re: {:.0}", case.fluid.reynolds)),
                 )
                 .child(
                     div()

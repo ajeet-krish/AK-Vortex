@@ -1,4 +1,4 @@
-use vortex_ir::{CaseDocument, Colormap, FieldKind, GeometryKind};
+use vortex_ir::{CaseDocument, Colormap, FieldKind, FieldSnapshot, GeometryKind};
 
 use crate::camera::OrbitCamera;
 use crate::colormap::build_colormap_lut;
@@ -193,6 +193,135 @@ impl ViewportRenderer {
             rgba,
         }
     }
+
+    pub fn render_snapshot(
+        &self,
+        snapshot: &FieldSnapshot,
+        field: FieldKind,
+        colormap: Colormap,
+        camera: &OrbitCamera,
+        width: u32,
+        height: u32,
+    ) -> (RenderFrame, f32, f32) {
+        let w = width.max(64);
+        let h = height.max(64);
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        let lut = build_colormap_lut(colormap);
+
+        let bg = [0x1Eu8, 0x22u8, 0x2Au8, 255u8];
+        let grid_minor = [0x24u8, 0x29u8, 0x33u8, 255u8];
+        let grid_major = [0x2Eu8, 0x35u8, 0x43u8, 255u8];
+        let solid_fill = [0x14u8, 0x17u8, 0x1Du8, 255u8];
+        let solid_edge = [0x8Bu8, 0x94u8, 0x9Eu8, 255u8];
+
+        let scalars = snapshot.scalar_slice(field);
+        let mut min_val = f32::INFINITY;
+        let mut max_val = f32::NEG_INFINITY;
+        for (i, &val) in scalars.iter().enumerate() {
+            if snapshot.solid.get(i).copied().unwrap_or(0) == 0 && val.is_finite() {
+                if val < min_val {
+                    min_val = val;
+                }
+                if val > max_val {
+                    max_val = val;
+                }
+            }
+        }
+        if !min_val.is_finite() || !max_val.is_finite() {
+            min_val = 0.0;
+            max_val = 1.0;
+        }
+        if matches!(colormap, Colormap::RdBu)
+            || matches!(field, FieldKind::Vorticity | FieldKind::Pressure)
+        {
+            let max_abs = min_val.abs().max(max_val.abs()).max(1e-5);
+            min_val = -max_abs;
+            max_val = max_abs;
+        } else {
+            min_val = 0.0;
+            max_val = max_val.max(1e-4);
+        }
+        let inv_span = 1.0 / (max_val - min_val).max(1e-6);
+
+        let snx = snapshot.nx.max(1);
+        let sny = snapshot.ny.max(1);
+        let domain_aspect = (snx as f32) / (sny as f32);
+        let view_aspect = (w as f32) / (h as f32);
+
+        let (dom_w, dom_h) = if view_aspect > domain_aspect {
+            let dh = 0.78 * camera.zoom_2d;
+            (dh * domain_aspect / view_aspect, dh)
+        } else {
+            let dw = 0.84 * camera.zoom_2d;
+            (dw, dw * view_aspect / domain_aspect)
+        };
+
+        let cx = 0.5 + camera.pan_offset[0] * 0.001;
+        let cy = 0.5 + camera.pan_offset[1] * 0.001;
+        let x0 = cx - dom_w * 0.5;
+        let x1 = cx + dom_w * 0.5;
+        let y0 = cy - dom_h * 0.5;
+        let y1 = cy + dom_h * 0.5;
+
+        for py in 0..h {
+            let ny = (py as f32) / (h as f32);
+            for px in 0..w {
+                let nx = (px as f32) / (w as f32);
+                let idx = ((py * w + px) * 4) as usize;
+
+                if nx < x0 || nx > x1 || ny < y0 || ny > y1 {
+                    let gx = (px % 48) == 0;
+                    let gy = (py % 48) == 0;
+                    let gmx = (px % 192) == 0;
+                    let gmy = (py % 192) == 0;
+                    let c = if gmx || gmy {
+                        grid_major
+                    } else if gx || gy {
+                        grid_minor
+                    } else {
+                        bg
+                    };
+                    rgba[idx..idx + 4].copy_from_slice(&c);
+                    continue;
+                }
+
+                let u = ((nx - x0) / dom_w).clamp(0.0, 0.9999);
+                let v = (1.0 - (ny - y0) / dom_h).clamp(0.0, 0.9999);
+                let gx = ((u * (snx as f32)) as u32).min(snx - 1);
+                let gy = ((v * (sny as f32)) as u32).min(sny - 1);
+                let cell = (gy * snx + gx) as usize;
+
+                if snapshot.solid.get(cell).copied().unwrap_or(0) != 0 {
+                    // Check 4-neighbors to highlight solid boundary
+                    let is_edge = (gx > 0 && snapshot.solid[(gy * snx + gx - 1) as usize] == 0)
+                        || (gx + 1 < snx && snapshot.solid[(gy * snx + gx + 1) as usize] == 0)
+                        || (gy > 0 && snapshot.solid[((gy - 1) * snx + gx) as usize] == 0)
+                        || (gy + 1 < sny && snapshot.solid[((gy + 1) * snx + gx) as usize] == 0);
+                    rgba[idx..idx + 4].copy_from_slice(if is_edge { &solid_edge } else { &solid_fill });
+                    continue;
+                }
+
+                let val = scalars.get(cell).copied().unwrap_or(0.0);
+                let norm = ((val - min_val) * inv_span).clamp(0.0, 1.0);
+                let lut_idx = (norm * 255.0).round() as usize;
+                let mut color = lut[lut_idx.min(255)];
+                if u < 0.003 || u > 0.997 || v < 0.004 || v > 0.996 {
+                    color = [0x3Au8, 0x44u8, 0x56u8, 255u8];
+                }
+                rgba[idx..idx + 4].copy_from_slice(&color);
+            }
+        }
+
+        (
+            RenderFrame {
+                width: w,
+                height: h,
+                rgba,
+            },
+            min_val,
+            max_val,
+        )
+    }
 }
 
 impl Default for ViewportRenderer {
@@ -277,5 +406,28 @@ mod tests {
         assert_eq!(frame.height, 180);
         assert_eq!(frame.rgba.len(), 320 * 180 * 4);
         assert!(!renderer.backend_name().is_empty());
+    }
+
+    #[test]
+    fn renderer_renders_field_snapshot_with_finite_bounds() {
+        let renderer = ViewportRenderer::new();
+        let snap = FieldSnapshot {
+            nx: 16,
+            ny: 8,
+            step: 10,
+            u: vec![0.05; 128],
+            v: vec![0.0; 128],
+            speed: vec![0.05; 128],
+            rho: vec![1.0; 128],
+            pressure: vec![0.0; 128],
+            vorticity: vec![0.01; 128],
+            solid: vec![0; 128],
+        };
+        let cam = OrbitCamera::default();
+        let (frame, min_v, max_v) =
+            renderer.render_snapshot(&snap, FieldKind::VelocityMag, Colormap::Turbo, &cam, 160, 90);
+        assert_eq!(frame.rgba.len(), 160 * 90 * 4);
+        assert!(min_v.is_finite() && max_v.is_finite());
+        assert!(max_v >= min_v);
     }
 }
