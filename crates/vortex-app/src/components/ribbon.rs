@@ -176,10 +176,74 @@ pub fn render_ribbon(state: &WorkbenchState, cx: &mut Context<WorkbenchApp>) -> 
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(px(6.0))
                         .text_size(px(11.0))
                         .font_family(FONT_MONO)
                         .text_color(rgb(INK_MUTED))
+                        .when(state.active_ribbon_tab == RibbonTab::Domain, |el| {
+                            el.child(ribbon_action_btn("add-circle", "+ Circle", cx.listener(|this, _, _, cx| {
+                                this.state.add_circle();
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("add-rect", "+ Rect", cx.listener(|this, _, _, cx| {
+                                this.state.add_rectangle();
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("add-naca-0012", "+ NACA 0012", cx.listener(|this, _, _, cx| {
+                                this.state.add_naca_airfoil("0012", 0.0);
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("add-naca-4412", "+ NACA 4412", cx.listener(|this, _, _, cx| {
+                                this.state.add_naca_airfoil("4412", 8.0);
+                                cx.notify();
+                            })))
+                        })
+                        .when(state.active_ribbon_tab == RibbonTab::Physics, |el| {
+                            el.child(ribbon_action_btn("re-down", "Re -50", cx.listener(|this, _, _, cx| {
+                                this.state.adjust_reynolds(-50.0);
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("re-up", "Re +50", cx.listener(|this, _, _, cx| {
+                                this.state.adjust_reynolds(50.0);
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("ma-up", "Ma +0.2", cx.listener(|this, _, _, cx| {
+                                this.state.adjust_mach(0.2);
+                                cx.notify();
+                            })))
+                        })
+                        .when(state.active_ribbon_tab == RibbonTab::Mesh, |el| {
+                            el.child(ribbon_action_btn("grid-128", "128x64", cx.listener(|this, _, _, cx| {
+                                this.state.set_grid_size(128, 64);
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("grid-256", "256x100", cx.listener(|this, _, _, cx| {
+                                this.state.set_grid_size(256, 100);
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("grid-320", "320x160", cx.listener(|this, _, _, cx| {
+                                this.state.set_grid_size(320, 160);
+                                cx.notify();
+                            })))
+                        })
+                        .when(state.active_ribbon_tab == RibbonTab::Solve, |el| {
+                            el.child(ribbon_action_btn("solve-200", "Step +200", cx.listener(|this, _, _, cx| {
+                                for _ in 0..4 {
+                                    this.state.step_playback();
+                                }
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("solve-reset", "Reset", cx.listener(|this, _, _, cx| {
+                                this.state.reset_active_solver();
+                                cx.notify();
+                            })))
+                        })
+                        .when(state.active_ribbon_tab == RibbonTab::Post, |el| {
+                            el.child(ribbon_action_btn("export-png", "Export PNG", cx.listener(|this, _, _, cx| {
+                                let _ = this.state.export_viewport_png();
+                                cx.notify();
+                            })))
+                        })
                         .child(format!("Backend: {}", active_case.backend.label()))
                         .child(format!(
                             "{}x{}",
@@ -204,4 +268,26 @@ pub fn render_ribbon(state: &WorkbenchState, cx: &mut Context<WorkbenchApp>) -> 
                         ),
                 ),
         )
+}
+
+fn ribbon_action_btn(
+    id: &'static str,
+    label: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px(px(8.0))
+        .py(px(3.0))
+        .rounded(px(4.0))
+        .bg(rgb(BG_CHROME))
+        .border_1()
+        .border_color(rgb(BORDER_HAIRLINE))
+        .font_family(crate::theme::FONT_UI)
+        .text_size(px(11.0))
+        .text_color(rgb(INK_PRIMARY))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(BG_HOVER)))
+        .on_click(on_click)
+        .child(label)
 }

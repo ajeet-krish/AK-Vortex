@@ -3,7 +3,10 @@ use std::sync::Arc;
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
-use vortex_ir::{CaseDocument, Colormap, FieldKind, FieldSnapshot, SolverBackend, SolverTelemetry};
+use vortex_ir::{
+    BoundaryKind, CaseDocument, Colormap, FieldKind, FieldSnapshot, GeometryEntity, GeometryKind,
+    Point2, SolverBackend, SolverTelemetry,
+};
 use vortex_lbm::LbmEngine;
 use vortex_render::{CameraPreset, OrbitCamera, ViewportRenderer};
 
@@ -216,7 +219,165 @@ impl WorkbenchState {
         {
             ent.visible = !ent.visible;
         }
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn add_circle(&mut self) {
+        let count = self.active_case().geometry.len() + 1;
+        let lx = self.active_case().grid.lx;
+        let ly = self.active_case().grid.ly;
+        self.active_case_mut().geometry.push(GeometryEntity {
+            id: format!("geo-circle-{count}"),
+            name: format!("Circle {count}"),
+            visible: true,
+            kind: GeometryKind::Circle {
+                center: Point2::new(lx * 0.35, ly * 0.50),
+                radius: ly * 0.08,
+            },
+        });
+        self.console_logs
+            .push(format!("[cad] Added Circle {count}"));
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn add_rectangle(&mut self) {
+        let count = self.active_case().geometry.len() + 1;
+        let lx = self.active_case().grid.lx;
+        let ly = self.active_case().grid.ly;
+        self.active_case_mut().geometry.push(GeometryEntity {
+            id: format!("geo-rect-{count}"),
+            name: format!("Block {count}"),
+            visible: true,
+            kind: GeometryKind::Rectangle {
+                origin: Point2::new(lx * 0.25, ly * 0.42),
+                width: lx * 0.08,
+                height: ly * 0.16,
+            },
+        });
+        self.console_logs
+            .push(format!("[cad] Added Block {count}"));
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn add_naca_airfoil(&mut self, digits: &str, aoa_deg: f64) {
+        let count = self.active_case().geometry.len() + 1;
+        let lx = self.active_case().grid.lx;
+        let ly = self.active_case().grid.ly;
+        self.active_case_mut().geometry.push(GeometryEntity {
+            id: format!("geo-naca-{count}"),
+            name: format!("NACA {digits} ({aoa_deg:.0} deg)"),
+            visible: true,
+            kind: GeometryKind::NacaAirfoil {
+                digits: digits.to_string(),
+                chord: lx * 0.22,
+                aoa_deg,
+                center: Point2::new(lx * 0.32, ly * 0.50),
+            },
+        });
+        self.console_logs.push(format!(
+            "[cad] Added NACA {digits} airfoil at AoA={aoa_deg:.1} deg"
+        ));
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn adjust_reynolds(&mut self, delta: f64) {
+        let re = (self.active_case().fluid.reynolds + delta).clamp(10.0, 2_000_000.0);
+        self.active_case_mut().fluid.reynolds = re;
+        self.console_logs.push(format!("[physics] Re set to {re:.0}"));
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn adjust_mach(&mut self, delta: f64) {
+        let ma = (self.active_case().fluid.mach + delta).clamp(0.01, 4.0);
+        self.active_case_mut().fluid.mach = ma;
+        self.console_logs.push(format!("[physics] Ma set to {ma:.2}"));
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn set_grid_size(&mut self, nx: u32, ny: u32) {
+        self.active_case_mut().grid.nx = nx;
+        self.active_case_mut().grid.ny = ny;
+        self.console_logs.push(format!("[mesh] Grid set to {nx}x{ny}"));
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn cycle_boundary_kind(&mut self, bc_id: &str) {
+        let u_in = self.active_case().fluid.u_inflow;
+        if let Some(bc) = self
+            .active_case_mut()
+            .boundaries
+            .iter_mut()
+            .find(|b| b.id == bc_id)
+        {
+            bc.kind = match bc.kind {
+                BoundaryKind::VelocityInlet { .. } => BoundaryKind::PressureOutlet { p_gauge: 0.0 },
+                BoundaryKind::PressureOutlet { .. } => BoundaryKind::NoSlipWall,
+                BoundaryKind::NoSlipWall => BoundaryKind::SlipWall,
+                BoundaryKind::SlipWall => BoundaryKind::Symmetry,
+                BoundaryKind::Symmetry => BoundaryKind::MovingWall {
+                    velocity: [u_in, 0.0, 0.0],
+                },
+                BoundaryKind::MovingWall { .. } => BoundaryKind::HeatFlux { q_w_m2: 500.0 },
+                BoundaryKind::HeatFlux { .. } => BoundaryKind::VelocityInlet {
+                    velocity: [u_in, 0.0, 0.0],
+                },
+            };
+            let label = bc.kind.short_badge();
+            let name = bc.name.clone();
+            self.console_logs
+                .push(format!("[bc] '{name}' switched to {label}"));
+        }
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn reset_active_solver(&mut self) {
+        self.console_logs.push("[solver] Resetting active simulation".to_string());
+        self.reinit_solver_and_warmup(30);
+    }
+
+    pub fn reinit_solver_and_warmup(&mut self, steps: u32) {
+        self.lbm = LbmEngine::from_case(self.active_case(), true);
+        let tel = self.lbm.step(steps);
+        self.frame_step = tel.step;
+        self.residual_history = vec![tel.residual];
+        self.last_snapshot = Some(self.lbm.snapshot());
+        self.telemetry = tel;
         self.refresh_viewport();
+    }
+
+    pub fn export_viewport_png(&mut self) -> Result<String, String> {
+        let out_dir = std::path::Path::new("output/v2_exports");
+        std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+        let filename = format!("{}_step{}.png", self.active_case().id, self.frame_step);
+        let path = out_dir.join(filename);
+        let frame = if let Some(ref snap) = self.last_snapshot {
+            let (frame, _, _) = self.renderer.render_snapshot(
+                snap,
+                self.active_field,
+                self.active_colormap,
+                &self.camera,
+                1280,
+                720,
+            );
+            frame
+        } else {
+            self.renderer.render_case(
+                self.active_case(),
+                self.active_field,
+                self.active_colormap,
+                &self.camera,
+                self.phase,
+                1280,
+                720,
+            )
+        };
+        let img = RgbaImage::from_raw(frame.width, frame.height, frame.rgba)
+            .ok_or_else(|| "Failed to construct RGBA image".to_string())?;
+        img.save(&path).map_err(|e| e.to_string())?;
+        let path_str = path.to_string_lossy().to_string();
+        self.console_logs
+            .push(format!("[export] Saved PNG to {path_str}"));
+        Ok(path_str)
     }
 
     pub fn apply_camera_preset(&mut self, preset: CameraPreset) {
