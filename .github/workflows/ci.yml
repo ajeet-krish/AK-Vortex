@@ -32,3 +32,15 @@ jobs:
 
       - name: Run tests
         run: ./build/LBM_Tests
+
+  rust:
+    name: Rust workspace (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Rust workspace
+        run: cargo build --workspace
+
+      - name: Run Rust tests
+        run: cargo test --workspace

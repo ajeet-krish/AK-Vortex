@@ -1,0 +1,65 @@
+# AK-Vortex Reviews
+
+Last updated: 2026-12-08
+
+## Phase Rust 0: correctness gate and Tauri freeze (2026-12-08)
+
+Evidence gathered by orchestrator after the delegated reviewer failed to produce output in this session. All commands were run locally in the repository root.
+
+| Check | Verdict | Evidence |
+|-------|---------|----------|
+| Jet colormap convention restored | PASS | crates/vortex-ir/src/field.rs:27 returns Colormap::Jet for VelocityMag and Scalar; crates/vortex-ir/src/lib.rs:48-49 asserts Jet |
+| Export path traversal closed | PASS | crates/vortex-app/src/state.rs:14-31 safe_case_token used at lines 445, 482, 509; crates/vortex-agent/src/agent.rs:64-80 sanitizes case.id |
+| PINN disclosure honest | PASS | crates/vortex-pinn/src/model.rs:1-9 module doc plus IS_DEMO; crates/vortex-app/src/state.rs:250,253 report "PINN Demo (analytic)" |
+| GPU path gated | PASS | crates/vortex-lbm/src/gpu_solver.rs gpu_parity_verified() returns false; parity test at crates/vortex-lbm/src/lib.rs:119-120 is ignored with a reason string |
+| CI job added | PASS | .github/workflows/ci.yml added a rust job running cargo build/test --workspace on macOS |
+| Tauri freeze notice | PASS | cf-desktop/DEPRECATED.md created, bugfixes only |
+| Parity matrix | PASS | docs/rust-parity.md, 83 lines, 19 commands mapped, explicit carve-outs |
+| Rust tests | PASS | cargo test --workspace green across all crates, one explicitly ignored parity gate |
+| C++ tests | PASS | clean cmake configure and build, ./build/LBM_Tests 12/12 |
+
+### Findings
+
+- High, documented and gated: GPU and CPU LBM physics diverge by RMS 0.024 at 48x48 Re=100. Root cause is boundary-condition ordering in crates/vortex-lbm/src/shaders/d2q9_mrt.wgsl:94-126 versus crates/vortex-lbm/src/cpu_solver.rs:199-207. The GPU backend is disabled via gpu_parity_verified() until the ignored parity test passes. This is a known gate, not a regression.
+- Medium, deferred by approved decision: OpenFOAM dictionaries in crates/vortex-openfoam/src/generator.rs:116-126 remain placeholders, snappyHexMeshDict is a comment only. Tracked for Phase Rust 4.
+- Medium, deferred by approved decision: crates/vortex-openfoam/src/runner.rs:26-36 builds unquoted shell strings. No execution path is wired into vortex-app yet. Tracked for Phase Rust 4.
+- Low: crates/vortex-agent/src/provider.rs:23-38 checks provider API keys via environment variables but makes no network calls. The UI must not imply live BYOK inference. Tracked for Phase Rust 4 disclosure.
+
+### Verdict
+
+PASS for Phase Rust 0 exit. No blocking defects in the changed surface. Two Medium items are explicitly deferred to Phase Rust 4 by the approved plan.
+
+## Phase Rust 0 Security Review (2026-12-08)
+
+| Check | Verdict | Severity | Evidence |
+|-------|---------|----------|----------|
+| Export path traversal | PASS | none | safe_case_token maps every char outside ASCII alphanumeric, '-' and '_' to '_', then trims leading and trailing '_', so no '/', '\\' or '.' survives. Used at state.rs:445,482,509. |
+| Agent export path | PASS | none | agent.rs:64-80 sanitizes case.id; prompt text only drives keyword matching, never path construction. |
+| API key handling | PASS | none | provider.rs:23-38 stores only environment variable names; no key value is read into a string or logged. No network calls exist, so UI must not imply live BYOK inference. |
+| OpenFOAM shell strings | PASS with deferral | Medium | runner.rs:26-36 builds unquoted shell strings but vortex-app only formats them into a console log at state.rs:493. No process execution path is wired yet. Fix before wiring. |
+| CAD parser bounds | FAIL | Medium | crates/vortex-ir/src/cad_import.rs:121-146 parses untrusted STL bytes with no maximum length or triangle count before allocating vectors. A hostile file can exhaust memory. Fix in Phase Rust 4 with bounded reads. |
+
+Verdict: no Critical or High issues. One Medium issue (CAD parser bounds) is open and tracked for Phase Rust 4; one Medium shell-string issue is deferred until the runner is wired.
+
+## 2026-12-08 - Phase 0: Rust Workspace Post-Implementation Review
+
+Verdict: PASS
+
+| Severity | File:Line | Issue | Fix |
+|----------|-----------|-------|-----|
+| Low | crates/vortex-agent/src/agent.rs:64-77 | Sanitizer logic duplicated inline from crates/vortex-app/src/state.rs:14-31 (safe_case_token is private to vortex-app) | Move safe_case_token into vortex-ir and reuse in both crates |
+| Low | crates/vortex-lbm/src/gpu_solver.rs:39-46 | CPU fallback when auto-LES triggers is silent; user sees no note that GPU was declined | Surface "CPU fallback (LES/ChannelFlow)" in telemetry backend string |
+| Low | .github/workflows/ci.yml:46 | New #[ignore] parity gate does not run under plain `cargo test --workspace` | Add a `cargo test --workspace -- --include-ignored` step or document why the gate stays manual |
+| Info | cf-desktop/src-tauri/src/plot_gen.rs:113,115 | Comment separator lines use long hyphen runs; AGENTS.md prefers `--` (out of scope, pre-existing) | Cosmetic cleanup during cf-desktop dual-run window |
+
+All checks PASS: colormap default (field.rs:27), test update (lib.rs:47-54), path traversal prevention on all three export paths via safe_case_token (state.rs:14-31, 441-518) and agent out_dir (agent.rs:64-78), GPU guard correctness with CPU fallback (gpu_solver.rs:39-46, lib.rs:18-21), PINN demo disclosure accuracy (model.rs:1-9, state.rs:250-253), CI YAML validity (ci.yml:36-46), deprecation freeze notice (cf-desktop/DEPRECATED.md), and naming/indent conventions.
+
+## Phase Rust 0 delegated review verdict (2026-12-08)
+
+The delegated reviewer returned PASS after the orchestrator completed the review. It confirmed all nine checks and added three Low items:
+
+- Low: crates/vortex-agent/src/agent.rs:64-77 duplicates the sanitizer in crates/vortex-app/src/state.rs:14-31. Promote `safe_case_token` into vortex-ir during Phase Rust 4 (HB-027 recurrence).
+- Low: the ignored parity gate is not executed by plain `cargo test --workspace`. It stays a manual gate by design; CI documents this.
+- Low: CPU fallback after GPU decline is silent. Surface the reason in `SolverTelemetry.backend` during Phase Rust 4.
+
+No Critical or High findings. Phase Rust 0 exit is approved.

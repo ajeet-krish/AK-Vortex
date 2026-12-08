@@ -1,3 +1,13 @@
+//! Demonstration surrogate only.
+//!
+//! This module does not load or execute the trained PyTorch or ONNX PINN weights stored under
+//! `output/` and `pinn/`. `cavity_surrogate()` and `cylinder_surrogate()` use placeholder
+//! constant weights, and `predict_case_surrogate()` adds hand-written analytic vortex and wake
+//! shapes. Every field produced here is illustrative and is not validated model inference.
+//! Real inference is planned as a separate follow-up that loads the exported ONNX model.
+
+pub const IS_DEMO: bool = true;
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use vortex_ir::{CaseDocument, FieldSnapshot, GeometryKind};

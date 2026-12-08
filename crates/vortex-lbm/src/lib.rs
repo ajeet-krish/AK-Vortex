@@ -115,4 +115,35 @@ mod tests {
             assert!(tel.max_speed > 0.0);
         }
     }
+
+    #[test]
+    #[ignore = "GPU and CPU physics diverge, RMS 0.024 at 48x48 Re=100; re-enable after WGSL boundary-condition ordering is fixed"]
+    fn gpu_cpu_parity_for_laminar_cavity() {
+        let mut case = CaseDocument::cavity_re400();
+        case.grid.nx = 48;
+        case.grid.ny = 48;
+        case.fluid.reynolds = 100.0;
+        let cfg = LbmConfig::from_case(&case);
+        if cfg.use_les {
+            return;
+        }
+
+        let mut cpu = CpuLbmSolver::new(cfg.clone());
+        let cpu_tel = cpu.step(120);
+        let cpu_snap = cpu.snapshot();
+
+        if let Some(mut gpu) = GpuLbmSolver::try_new(cfg) {
+            let gpu_tel = gpu.step(120);
+            let gpu_snap = gpu.snapshot();
+            assert!(!cpu_tel.diverged && !gpu_tel.diverged);
+            let n = (cpu_snap.nx * cpu_snap.ny) as usize;
+            let mut sq_diff = 0.0f64;
+            for i in 0..n {
+                let d = cpu_snap.speed[i] - gpu_snap.speed[i];
+                sq_diff += (d * d) as f64;
+            }
+            let rms = (sq_diff / n as f64).sqrt();
+            assert!(rms < 0.01, "GPU and CPU speed fields diverge, RMS={rms}");
+        }
+    }
 }

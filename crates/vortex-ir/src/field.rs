@@ -24,7 +24,7 @@ impl FieldKind {
 
     pub fn default_colormap(&self) -> Colormap {
         match self {
-            FieldKind::VelocityMag | FieldKind::Scalar => Colormap::Turbo,
+            FieldKind::VelocityMag | FieldKind::Scalar => Colormap::Jet,
             FieldKind::Temperature | FieldKind::Mach => Colormap::Inferno,
             FieldKind::Vorticity | FieldKind::Pressure => Colormap::RdBu,
         }

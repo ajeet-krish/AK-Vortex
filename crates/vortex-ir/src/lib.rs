@@ -45,7 +45,8 @@ mod tests {
 
     #[test]
     fn field_default_colormaps_match_design_spec() {
-        assert_eq!(FieldKind::VelocityMag.default_colormap(), Colormap::Turbo);
+        assert_eq!(FieldKind::VelocityMag.default_colormap(), Colormap::Jet);
+        assert_eq!(FieldKind::Scalar.default_colormap(), Colormap::Jet);
         assert_eq!(FieldKind::Temperature.default_colormap(), Colormap::Inferno);
         assert_eq!(FieldKind::Mach.default_colormap(), Colormap::Inferno);
         assert_eq!(FieldKind::Vorticity.default_colormap(), Colormap::RdBu);

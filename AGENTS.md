@@ -32,6 +32,8 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 | 8 | Flow viewer performance (TEXTURE_2D_ARRAY, 60fps animation) | Completed |
 | 9 | C++ cleanup + body-fitted grid + orifice plate recovery | **Completed** |
 | 10 | Divergence detection + Python plot quality + mesh shape GUI | **Completed** |
+| Rust 0 | Rust workspace audit, correctness gate, Tauri feature freeze | **Completed** |
+| Rust 1 | Core run parity (cavity, step, orifice) | In Progress |
 
 ### Desktop App Status
 

@@ -11,6 +11,25 @@ use vortex_ir::{
 use vortex_lbm::LbmEngine;
 use vortex_render::{CameraPreset, OrbitCamera, ViewportRenderer};
 
+fn safe_case_token(id: &str) -> String {
+    let token: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = token.trim_matches('_');
+    if trimmed.is_empty() {
+        "case".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RibbonTab {
     Domain,
@@ -228,10 +247,10 @@ impl WorkbenchState {
             cd: 0.0,
             cl: 0.0,
             diverged: false,
-            backend: "PINN Surrogate".to_string(),
+            backend: "PINN Demo (analytic)".to_string(),
         };
         self.console_logs.push(format!(
-            "[pinn] Evaluated Fourier-PINN surrogate (max |V|={max_v:.4})"
+            "[pinn] Evaluated demo surrogate, analytic placeholder weights (max |V|={max_v:.4})"
         ));
         self.refresh_viewport();
     }
@@ -422,7 +441,11 @@ impl WorkbenchState {
     pub fn export_viewport_png(&mut self) -> Result<String, String> {
         let out_dir = std::path::Path::new("output/v2_exports");
         std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
-        let filename = format!("{}_step{}.png", self.active_case().id, self.frame_step);
+        let filename = format!(
+            "{}_step{}.png",
+            safe_case_token(&self.active_case().id),
+            self.frame_step
+        );
         let path = out_dir.join(filename);
         let frame = if let Some(ref snap) = self.last_snapshot {
             let (frame, _, _) = self.renderer.render_snapshot(
@@ -455,8 +478,10 @@ impl WorkbenchState {
     }
 
     pub fn export_openfoam_case(&mut self) -> Result<String, String> {
-        let out_dir = std::path::Path::new("output/v2_exports")
-            .join(format!("{}_openfoam", self.active_case().id));
+        let out_dir = std::path::Path::new("output/v2_exports").join(format!(
+            "{}_openfoam",
+            safe_case_token(&self.active_case().id)
+        ));
         let gen = vortex_openfoam::generate_openfoam_case(self.active_case(), &out_dir)?;
         let cmd = vortex_openfoam::build_launch_command(
             &vortex_openfoam::ExecutionTarget::DockerOrbStack {
@@ -480,8 +505,11 @@ impl WorkbenchState {
             .last_snapshot
             .as_ref()
             .ok_or_else(|| "No snapshot available to export".to_string())?;
-        let path = std::path::Path::new("output/v2_exports")
-            .join(format!("{}_step{}.vtk", self.active_case().id, self.frame_step));
+        let path = std::path::Path::new("output/v2_exports").join(format!(
+            "{}_step{}.vtk",
+            safe_case_token(&self.active_case().id),
+            self.frame_step
+        ));
         vortex_openfoam::export_vtk_structured_points(snap, &path)?;
         let path_str = path.to_string_lossy().to_string();
         self.console_logs

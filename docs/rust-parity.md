@@ -1,0 +1,83 @@
+# Rust App Parity Matrix
+
+Last updated: 2026-12-08
+
+## Scope
+
+Approved decisions for the Tauri (`cf-desktop/`) to GPUI (`crates/vortex-app`) cutover:
+
+- The **curated must-have subset** documented here is the deletion bar. Anything not listed as Must is not required to port.
+- **Clean data break**: the Rust app reads existing `output/` artifacts directly; no Tauri-era state migration.
+- **Feature freeze on Tauri now**. Delete `cf-desktop/` only after a 2 to 4 week beta period with no regressions.
+- **macOS only** is the cutover gate. No Windows or Linux support is required for deletion.
+
+## Command Parity
+
+19 Tauri commands verified in `cf-desktop/src-tauri/src/commands.rs`.
+
+| Tauri command | vortex-app equivalent | Status | Gate |
+|---------------|----------------------|--------|------|
+| run_simulation | `state.rs` LbmEngine run path | Must | macOS beta |
+| cancel_simulation | none (no cancellation yet) | Must | macOS beta |
+| reset_solver | `reset_solver` in state.rs | Must | macOS beta |
+| get_simulation_status | run status in state.rs | Must | macOS beta |
+| get_solver_log | `console_dock` | Must | macOS beta |
+| clear_solver_log | `console_dock` clear | Must | macOS beta |
+| get_system_info | none yet | Must | macOS beta |
+| read_frame_json | none (no frame readers) | Must | results parity |
+| read_frame_binary | none (magic `0x4C424D31`) | Must | results parity |
+| list_frames | none (no frame readers) | Must | results parity |
+| export_vtk | `export_vtk` in state.rs | Must | results parity |
+| get_simulation_plots | none (no plot reader) | Must | results parity |
+| read_plot_image | none (no plot reader) | Must | results parity |
+| run_geometry_simulation | geometry run path (C-grid/O-grid carve-out) | Must | macOS beta |
+| run_compressible_simulation | none | Deferred | explicit decision |
+| run_sweep | none | Deferred | explicit decision |
+| run_gci | none | Deferred | explicit decision |
+| log_message | internal IPC | N/A | none |
+| log_message_with_emit | internal IPC | N/A | none |
+
+## Workflow Parity
+
+Frontend surface verified in `cf-desktop/src/` mapped to `crates/vortex-app/src/`.
+
+| Tauri frontend component | vortex-app equivalent | Status | Gap note |
+|--------------------------|----------------------|--------|---------|
+| GeometryEditor.tsx | `browser_tree` + geometry commands | Should | editor UX not yet at parity |
+| ObstacleTree.tsx | `browser_tree` obstacle nodes | Should | tree interactions partial |
+| FeatureTree.tsx | `browser_tree` feature nodes | Should | feature editing partial |
+| GridConfigPanel.tsx | none | Must | grid config needed for runs |
+| FlowCanvas.tsx | `viewport_pane` + ViewportRenderer | Must | primary viewer |
+| DeckGLFlowCanvas.tsx | none | Deferred | WebGL deck path not ported |
+| ConvergencePlot.tsx | none | Deferred | tied to sweep/GCI |
+| StaticPlots.tsx | `export_viewport_png` | Must | plot viewing for results parity |
+| ReportPlots.tsx | none | Deferred | report polish carve-out |
+| LogTerminal.tsx | `console_dock` | Must | log view parity |
+| renderer/ (WebGL passes, FrameCache, FrameWorker) | `ViewportRenderer` | Must | FrameCache/FrameWorker not ported |
+| utils/binaryFrame.ts (magic `0x4C424D31`) | none | Must | binary frame reader required |
+| utils/naca.ts | `vortex_ir::generate_naca4_points` | Should | NACA input generation |
+| config/gridPresets.ts | none | Must | presets feed grid config |
+| config/gridValidation.ts | none | Must | validation before runs |
+
+## Deferred by Decision
+
+Explicit carve-outs, not oversights:
+
+- C-grid/O-grid topology
+- Sweep/GCI (`run_sweep`, `run_gci`, ConvergencePlot)
+- Compressible runs (`run_compressible_simulation`)
+- Report-plot polish (ReportPlots)
+- Live BYOK LLM calls (agent drawer runs local only for now)
+
+## Deletion Checklist
+
+All items gated before `cf-desktop/` removal:
+
+- [ ] Every Must row in Command Parity verified working in vortex-app on macOS
+- [ ] Every Must row in Workflow Parity verified; `output/` artifacts read-only with no data loss
+- [ ] README, AGENTS.md, and docs repointed from `cf-desktop/` to `crates/vortex-app`
+- [ ] 2 to 4 week beta elapsed with no regressions reported
+- [ ] Standalone C++ executables (`LBM_Cavity`, `LBM_Step`, `LBM_OrificePlate`) still build
+- [ ] `cargo workspace` build and tests green
+- [ ] CMake build green (solver + Google Test suite)
+- [ ] `cf-desktop/` deleted and the `.gitignore`/workspace exclude entry removed in one commit

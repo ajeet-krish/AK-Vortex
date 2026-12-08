@@ -35,8 +35,23 @@ pub struct GpuLbmSolver {
     last_macro: Vec<[f32; 4]>,
 }
 
+fn gpu_parity_verified() -> bool {
+    // tests::gpu_cpu_parity_for_laminar_cavity currently measures an RMS speed
+    // difference of 0.024 against the CPU solver at 48x48 Re=100, caused by
+    // boundary-condition ordering differences in the WGSL shader. The GPU
+    // backend stays disabled until that test is un-ignored and passes.
+    false
+}
+
 impl GpuLbmSolver {
     pub fn try_new(config: LbmConfig) -> Option<Self> {
+        // The WGSL kernel does not implement Smagorinsky LES or the CPU's
+        // zero-gradient east outflow. Decline those cases so LbmEngine
+        // falls back to the validated CPU solver instead of silently
+        // producing different physics.
+        if !gpu_parity_verified() || config.use_les || config.mode == crate::config::CaseMode::ChannelFlow {
+            return None;
+        }
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,

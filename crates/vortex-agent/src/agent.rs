@@ -61,7 +61,20 @@ impl CfdAgent {
         }
 
         if lower.contains("openfoam") {
-            let out_dir = format!("output/v2_exports/{}_openfoam", case.id);
+            let token: String = case
+                .id
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let token = token.trim_matches('_');
+            let token = if token.is_empty() { "case" } else { token };
+            let out_dir = format!("output/v2_exports/{token}_openfoam");
             plan.push(CfdToolCall::ExportOpenFoam { out_dir });
         }
 
