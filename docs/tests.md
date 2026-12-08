@@ -75,3 +75,31 @@ None. No failing tests in the recorded runs; no discrepancies between recorded e
 | Workspace suite | `cargo test --workspace` | PASS, 6 suites green; vortex-lbm 5 passed and 1 ignored parity gate |
 
 Note: this slice establishes that the three reference cases run stably through the Rust CPU solver. Quantitative agreement with Ghia, Armaly and ISO 5167 remains a Phase Rust 1 acceptance gate and is not yet proven.
+
+## Phase Rust 1: cavity Ghia validation gate (2026-12-08)
+
+| Test | Command | Result |
+|------|---------|--------|
+| Cavity centerline vs Ghia 1982 | `cargo test --release -p vortex-lbm cavity_re100_matches_ghia -- --ignored` | PASS, worst normalized error 0.0129 against a 0.05 acceptance bar |
+| Workspace debug suite | `cargo test --workspace` | PASS, all suites green; 2 ignored gates (GPU parity, Ghia) |
+| C++ reference suite | `./build/LBM_Tests` | PASS, 12/12, no C++ source changes in this phase |
+
+### Finding: cavity lid boundary condition was wrong
+
+The Ghia gate first ran and failed with worst normalized error 1.023. Diagnosis via a temporary example (since removed) showed:
+
+| Metric | Before fix | After fix |
+|--------|-----------|-----------|
+| max_speed | 0.22345 | 0.10000 |
+| u at cell below lid | 0.214717 | matches lid |
+| u range | -0.068 to +0.223 | -0.025 to +0.100 |
+| worst Ghia error | 1.02345 | 0.0129 |
+| convergence step | fixed point at 10k | fixed point at 10k |
+
+Root cause: `apply_cavity_bcs` in crates/vortex-lbm/src/cpu_solver.rs used a partial Zou-He update that reset only directions 4, 7 and 8 while leaving the other six populations inconsistent with the prescribed velocity, injecting roughly twice the momentum the lid should carry. The validated C++ reference (`enforce_lid` at src/lbm.hpp:184) instead takes density from all nine current populations and prescribes the entire node as equilibrium at (u_lid, 0). The Rust implementation now matches that treatment.
+
+Convergence is genuine, not transient: the solution is unchanged from step 15,000 through 200,000.
+
+### Open Low item
+
+`SolverTelemetry::residual` is computed once per `step()` call rather than per timestep, so the first call on a fresh solver always reports 1.0. For the chunked call pattern the app uses this reads as "no comparison history yet" and then decays normally. Not a physics defect. Tracked for a later phase.

@@ -164,4 +164,55 @@ mod tests {
             assert!(snap.speed.iter().all(|s| s.is_finite()), "{} has non-finite field", case.name);
         }
     }
+
+    #[test]
+    #[ignore = "long validation run, roughly 10k steps; run with --ignored"]
+    fn cavity_re100_matches_ghia_centerline_u() {
+        // Ghia, Ghia and Shin (1982), Table I: u-velocity along the vertical
+        // centerline at Re = 100. y is normalized cavity height, u is
+        // normalized by the lid velocity.
+        const GHIA_Y: [f64; 17] = [
+            0.0000, 0.0547, 0.0625, 0.0703, 0.1016, 0.1719, 0.2813, 0.4531, 0.5000,
+            0.6172, 0.7344, 0.8516, 0.9531, 0.9609, 0.9688, 0.9766, 1.0000,
+        ];
+        const GHIA_U: [f64; 17] = [
+            0.000000, -0.03717, -0.04192, -0.04775, -0.06434, -0.10150, -0.15662,
+            -0.21090, -0.20581, -0.13641, 0.00332, 0.23151, 0.68717, 0.73722,
+            0.78871, 0.84123, 1.000000,
+        ];
+
+        let mut case = CaseDocument::cavity_re400();
+        case.grid.nx = 128;
+        case.grid.ny = 128;
+        case.fluid.reynolds = 100.0;
+        let cfg = LbmConfig::from_case(&case);
+        let mut solver = CpuLbmSolver::new(cfg);
+
+        // Cavity at Re=100 on a 128 grid converges in roughly 10k steps.
+        let tel = solver.step(10_000);
+        assert!(!tel.diverged, "cavity diverged during validation run");
+
+        let snap = solver.snapshot();
+        let nx = snap.nx as usize;
+        let ny = snap.ny as usize;
+        let u_lid = 0.1f64;
+        let cx = nx / 2;
+        let mut worst = 0.0f64;
+
+        for i in 0..GHIA_Y.len() {
+            let y_norm = GHIA_Y[i];
+            // Map normalized height to a grid row; y=0 is the bottom wall.
+            let row = ((y_norm * (ny as f64 - 1.0)).round() as usize).min(ny - 1);
+            let pred = snap.u[row * nx + cx] as f64 / u_lid;
+            let err = (pred - GHIA_U[i]).abs();
+            if err > worst {
+                worst = err;
+            }
+        }
+
+        assert!(
+            worst < 0.05,
+            "centerline u exceeds 5 percent acceptance bar against Ghia benchmark, worst normalized error {worst}"
+        );
+    }
 }

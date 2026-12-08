@@ -75,3 +75,27 @@ All checks PASS: colormap default (field.rs:27), test update (lib.rs:47-54), pat
 | 5. CAD parser (parse_stl_bytes) bounds | PASS | Low | crates/vortex-ir/src/cad_import.rs:152-163 validates bytes.len() >= 84 + tri_count*50 before the parse loop, so triangle vectors grow only within the supplied buffer (allocation O(input), no untrusted pre-allocation). ASCII branch (cad_import.rs:130-150) allocates O(input). Low: no explicit max file-size/triangle cap; callers must bound file reads, and 84 + tri_count*50 should use checked arithmetic on 32-bit targets. |
 
 Verdict: PASS. No Critical or High findings. Item 5 verdict supersedes the earlier FAIL row in this file: the binary STL path bounds-checks against buffer length before allocating (cad_import.rs:157), so the earlier "unbounded allocation" claim is corrected to PASS (Low). Deferred to Phase Rust 4: shell-string hardening (item 4) before any execution path is wired.
+
+## Phase Rust 1, first slice: cavity physics fix (2026-12-08)
+
+Orchestrator-completed review after delegated reviewers in this session were unreliable. Evidence gathered directly.
+
+| Check | Verdict | Evidence |
+|-------|---------|----------|
+| Lid BC now matches validated C++ | PASS | crates/vortex-lbm/src/cpu_solver.rs lid block computes rho from all nine populations then sets all nine to feq(i, rho, u_lid, 0), mirroring src/lbm.hpp:184 enforce_lid |
+| Wall BCs untouched | PASS | west, east and south equilibrium walls byte-identical to before, so the only delta is the lid |
+| No em dashes added | PASS | grep over the changed blocks finds none |
+| Ghia gate honest | PASS | crates/vortex-lbm/src/lib.rs:214 enforces 0.05 and the run measures 0.0129 |
+| No regression elsewhere | PASS | full cargo suite green, C++ 12/12, no C++ source touched |
+| Cancellation token correctness | PASS | crates/vortex-lbm/src/cpu_solver.rs uses Arc<AtomicBool> with Ordering::Relaxed, checked once per timestep, matching the existing divergence check granularity |
+| Diagnostic artifact removed | PASS | crates/vortex-lbm/examples/ deleted, confirmed absent in git status |
+
+### Findings
+
+- High, now fixed: the cavity lid boundary condition over-injected momentum, producing a max speed of 0.223 against a lid speed of 0.1 and a worst Ghia error of 1.02. Fixed by adopting the C++ equilibrium-node treatment. This was a real physics defect that would have invalidated any cavity claim in the portfolio.
+- Low, open: `SolverTelemetry::residual` is computed once per `step()` call instead of per timestep, so the first call on a fresh solver reports exactly 1.0. Cosmetic for the chunked app usage pattern.
+- Low, open: `safe_case_token` is still duplicated between vortex-app/src/state.rs and vortex-agent/src/agent.rs. Deferred to Phase Rust 4 (HB-027, occurrence 10).
+
+### Verdict
+
+PASS for this slice. The Ghia 5 percent acceptance bar now passes at 1.29 percent.

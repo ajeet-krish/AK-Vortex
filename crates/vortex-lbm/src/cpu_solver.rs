@@ -1,4 +1,6 @@
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use vortex_ir::{FieldSnapshot, SolverTelemetry};
 
 use crate::config::{CaseMode, LbmConfig};
@@ -14,6 +16,7 @@ pub struct CpuLbmSolver {
     prev_speed: Vec<f32>,
     pub step: u64,
     pub diverged: bool,
+    cancel: Arc<AtomicBool>,
 }
 
 impl CpuLbmSolver {
@@ -47,6 +50,7 @@ impl CpuLbmSolver {
             prev_speed,
             step: 0,
             diverged: false,
+            cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -57,6 +61,22 @@ impl CpuLbmSolver {
             .filter(|(idx, _)| self.config.solid_mask[*idx] == 0)
             .map(|(_, &r)| r as f64)
             .sum()
+    }
+
+    pub fn cancel_token(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn clear_cancel(&self) {
+        self.cancel.store(false, Ordering::Relaxed);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
     }
 
     pub fn step(&mut self, n_steps: u32) -> SolverTelemetry {
@@ -72,7 +92,7 @@ impl CpuLbmSolver {
         let mut last_fy = 0.0f32;
 
         for _ in 0..n_steps {
-            if self.diverged {
+            if self.diverged || self.cancel.load(Ordering::Relaxed) {
                 break;
             }
 
@@ -262,22 +282,20 @@ impl CpuLbmSolver {
         let nx = self.config.nx as usize;
         let ny = self.config.ny as usize;
 
-        // North moving lid (y = ny - 1, interior x = 1..nx-1)
+        // North moving lid (y = ny - 1). Matches the validated C++ enforce_lid():
+        // take the density from the current node populations, then prescribe the
+        // whole node as equilibrium at (u_lid, 0).
         let y_top = ny - 1;
-        for x in 1..nx - 1 {
+        for x in 0..nx {
             let idx = y_top * nx + x;
             let base = idx * NUM_DIRS;
-            let r = self.f[base]
-                + self.f[base + 1]
-                + self.f[base + 3]
-                + 2.0 * (self.f[base + 2] + self.f[base + 5] + self.f[base + 6]);
-            self.f[base + 4] = self.f[base + 2];
-            self.f[base + 7] = self.f[base + 5]
-                + 0.5 * (self.f[base + 1] - self.f[base + 3])
-                - 0.5 * r * u_lid;
-            self.f[base + 8] = self.f[base + 6]
-                - 0.5 * (self.f[base + 1] - self.f[base + 3])
-                + 0.5 * r * u_lid;
+            let mut r = 0.0f32;
+            for i in 0..NUM_DIRS {
+                r += self.f[base + i];
+            }
+            for i in 0..NUM_DIRS {
+                self.f[base + i] = feq(i, r, u_lid, 0.0);
+            }
             self.u[idx] = u_lid;
             self.v[idx] = 0.0;
             self.rho[idx] = r;
