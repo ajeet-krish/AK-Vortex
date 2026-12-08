@@ -146,4 +146,22 @@ mod tests {
             assert!(rms < 0.01, "GPU and CPU speed fields diverge, RMS={rms}");
         }
     }
+
+    #[test]
+    fn reference_cases_run_stably_on_cpu() {
+        let cases = [
+            CaseDocument::cylinder_re100(),
+            CaseDocument::step_re100(),
+            CaseDocument::orifice_1p1h(),
+        ];
+        for case in cases {
+            let cfg = LbmConfig::from_case(&case);
+            let mut solver = CpuLbmSolver::new(cfg);
+            let tel = solver.step(150);
+            assert!(!tel.diverged, "{} diverged", case.name);
+            assert!(tel.max_speed.is_finite() && tel.max_speed > 0.0, "{} has invalid speed", case.name);
+            let snap = solver.snapshot();
+            assert!(snap.speed.iter().all(|s| s.is_finite()), "{} has non-finite field", case.name);
+        }
+    }
 }

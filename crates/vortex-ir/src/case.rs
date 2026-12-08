@@ -227,4 +227,128 @@ impl CaseDocument {
             ],
         }
     }
+
+    pub fn step_re100() -> Self {
+        Self {
+            id: "case-step-re100".to_string(),
+            name: "Backward-Facing Step Re=100".to_string(),
+            dimension: Dimension::D2,
+            backend: SolverBackend::GpuLbm,
+            grid: DomainGrid {
+                nx: 256,
+                ny: 96,
+                nz: 1,
+                lx: 4.0,
+                ly: 1.0,
+                lz: 0.0,
+            },
+            fluid: FluidParams {
+                reynolds: 100.0,
+                mach: 0.05,
+                gamma: 1.4,
+                t_ref: 300.0,
+                u_inflow: 0.08,
+            },
+            geometry: vec![GeometryEntity {
+                id: "geo-step-1".to_string(),
+                name: "Step".to_string(),
+                visible: true,
+                kind: GeometryKind::Rectangle {
+                    origin: Point2::new(2.0, 0.0),
+                    width: 2.0,
+                    height: 0.5,
+                },
+            }],
+            boundaries: vec![
+                BoundaryCondition {
+                    id: "bc-inlet".to_string(),
+                    name: "West Inlet".to_string(),
+                    target_patch: "west".to_string(),
+                    kind: BoundaryKind::VelocityInlet {
+                        velocity: [0.08, 0.0, 0.0],
+                    },
+                },
+                BoundaryCondition {
+                    id: "bc-outlet".to_string(),
+                    name: "East Outlet".to_string(),
+                    target_patch: "east".to_string(),
+                    kind: BoundaryKind::PressureOutlet { p_gauge: 0.0 },
+                },
+                BoundaryCondition {
+                    id: "bc-walls".to_string(),
+                    name: "Top/Bottom Slip".to_string(),
+                    target_patch: "north_south".to_string(),
+                    kind: BoundaryKind::SlipWall,
+                },
+            ],
+        }
+    }
+
+    pub fn orifice_1p1h() -> Self {
+        Self {
+            id: "case-orifice-1p1h".to_string(),
+            name: "Orifice Plate 1p1h Re=100".to_string(),
+            dimension: Dimension::D2,
+            backend: SolverBackend::GpuLbm,
+            grid: DomainGrid {
+                nx: 256,
+                ny: 96,
+                nz: 1,
+                lx: 3.0,
+                ly: 1.0,
+                lz: 0.0,
+            },
+            fluid: FluidParams {
+                reynolds: 100.0,
+                mach: 0.05,
+                gamma: 1.4,
+                t_ref: 300.0,
+                u_inflow: 0.05,
+            },
+            geometry: vec![
+                GeometryEntity {
+                    id: "geo-orifice-upper".to_string(),
+                    name: "Upper Plate".to_string(),
+                    visible: true,
+                    kind: GeometryKind::Rectangle {
+                        origin: Point2::new(1.0, 0.6),
+                        width: 0.1,
+                        height: 0.4,
+                    },
+                },
+                GeometryEntity {
+                    id: "geo-orifice-lower".to_string(),
+                    name: "Lower Plate".to_string(),
+                    visible: true,
+                    kind: GeometryKind::Rectangle {
+                        origin: Point2::new(1.0, 0.0),
+                        width: 0.1,
+                        height: 0.4,
+                    },
+                },
+            ],
+            boundaries: vec![
+                BoundaryCondition {
+                    id: "bc-inlet".to_string(),
+                    name: "West Inlet".to_string(),
+                    target_patch: "west".to_string(),
+                    kind: BoundaryKind::VelocityInlet {
+                        velocity: [0.05, 0.0, 0.0],
+                    },
+                },
+                BoundaryCondition {
+                    id: "bc-outlet".to_string(),
+                    name: "East Outlet".to_string(),
+                    target_patch: "east".to_string(),
+                    kind: BoundaryKind::PressureOutlet { p_gauge: 0.0 },
+                },
+                BoundaryCondition {
+                    id: "bc-walls".to_string(),
+                    name: "Top/Bottom Slip".to_string(),
+                    target_patch: "north_south".to_string(),
+                    kind: BoundaryKind::SlipWall,
+                },
+            ],
+        }
+    }
 }

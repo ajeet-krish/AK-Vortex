@@ -37,9 +37,9 @@ PASS for Phase Rust 0 exit. No blocking defects in the changed surface. Two Medi
 | Agent export path | PASS | none | agent.rs:64-80 sanitizes case.id; prompt text only drives keyword matching, never path construction. |
 | API key handling | PASS | none | provider.rs:23-38 stores only environment variable names; no key value is read into a string or logged. No network calls exist, so UI must not imply live BYOK inference. |
 | OpenFOAM shell strings | PASS with deferral | Medium | runner.rs:26-36 builds unquoted shell strings but vortex-app only formats them into a console log at state.rs:493. No process execution path is wired yet. Fix before wiring. |
-| CAD parser bounds | FAIL | Medium | crates/vortex-ir/src/cad_import.rs:121-146 parses untrusted STL bytes with no maximum length or triangle count before allocating vectors. A hostile file can exhaust memory. Fix in Phase Rust 4 with bounded reads. |
+| CAD parser bounds | PASS | Low | Corrected by delegated security review: crates/vortex-ir/src/cad_import.rs:152-163 validates `bytes.len() >= 84 + tri_count * 50` before the parse loop, so allocations are proportional to the input buffer. No unbounded pre-allocation. Remaining Low: no explicit maximum file size, and the length expression should use checked arithmetic on 32-bit targets. |
 
-Verdict: no Critical or High issues. One Medium issue (CAD parser bounds) is open and tracked for Phase Rust 4; one Medium shell-string issue is deferred until the runner is wired.
+Verdict: no Critical or High findings. One Medium shell-string issue is deferred until the runner is wired; two Low items (file-size cap and BYOK disclosure) are tracked for Phase Rust 4.
 
 ## Phase Rust 0 delegated review verdict (2026-12-08)
 
@@ -50,3 +50,28 @@ The delegated reviewer returned PASS after the orchestrator completed the review
 - Low: CPU fallback after GPU decline is silent. Surface the reason in `SolverTelemetry.backend` during Phase Rust 4.
 
 No Critical or High findings. Phase Rust 0 exit is approved.
+
+## 2026-12-08 - Phase 0: Rust Workspace Post-Implementation Review
+
+Verdict: PASS
+
+| Severity | File:Line | Issue | Fix |
+|----------|-----------|-------|-----|
+| Low | crates/vortex-agent/src/agent.rs:64-77 | Sanitizer logic duplicated inline from crates/vortex-app/src/state.rs:14-31 (safe_case_token is private to vortex-app) | Move safe_case_token into vortex-ir and reuse in both crates |
+| Low | crates/vortex-lbm/src/gpu_solver.rs:39-46 | CPU fallback when auto-LES triggers is silent; user sees no note that GPU was declined | Surface "CPU fallback (LES/ChannelFlow)" in telemetry backend string |
+| Low | .github/workflows/ci.yml:46 | New #[ignore] parity gate does not run under plain `cargo test --workspace` | Add a `cargo test --workspace -- --include-ignored` step or document why the gate stays manual |
+| Info | cf-desktop/src-tauri/src/plot_gen.rs:113,115 | Comment separator lines use long hyphen runs; AGENTS.md prefers `--` (out of scope, pre-existing) | Cosmetic cleanup during cf-desktop dual-run window |
+
+All checks PASS: colormap default (field.rs:27), test update (lib.rs:47-54), path traversal prevention on all three export paths via safe_case_token (state.rs:14-31, 441-518) and agent out_dir (agent.rs:64-78), GPU guard correctness with CPU fallback (gpu_solver.rs:39-46, lib.rs:18-21), PINN demo disclosure accuracy (model.rs:1-9, state.rs:250-253), CI YAML validity (ci.yml:36-46), deprecation freeze notice (cf-desktop/DEPRECATED.md), and naming/indent conventions.
+
+## Phase Rust 0 Security Review (2026-12-08) -- independent verification
+
+| Check | Verdict | Severity | Evidence |
+|-------|---------|----------|----------|
+| 1. safe_case_token export paths | PASS | none | crates/vortex-app/src/state.rs:14-31 maps every char outside ASCII alphanumeric, '-', '_' to '_', trims '_', and falls back to "case" on empty (state.rs:26-27 handles empty and all-underscore ids). All three uses (state.rs:446, 483, 510) join the token onto the fixed "output/v2_exports" base. No '/', '\\', ':', or '.' can survive sanitization. No escape path remains. |
+| 2. Agent out_dir / prompt injection | PASS | none | crates/vortex-agent/src/agent.rs:64-78 sanitizes case.id with the same char filter and "case" fallback before building "output/v2_exports/{token}_openfoam". Prompt text (lower) is consumed only by contains()/extract_number_after keyword matching (agent.rs:33-91); it never reaches out_dir or any path. |
+| 3. API key handling | PASS | Low | crates/vortex-agent/src/provider.rs:23-38 reads env vars only to test non-emptiness (provider.rs:36); values are never stored, formatted, or logged. vortex-app log strings (state.rs:138-140, 203, 475-476, 493-499) carry no key material. Low: UI must not imply live BYOK inference since no network calls exist. |
+| 4. OpenFOAM shell command strings | PASS (deferred risk) | Medium (deferred) | crates/vortex-openfoam/src/runner.rs:26-37 interpolates case_dir/image/host/remote_dir/solver_name into shell strings without quoting. Not executed: vortex-app only formats the string into a console log (state.rs:486-499). grep of crates/ shows no Command::new / std::process execution anywhere. Harden (quote/allow-list inputs) in Phase Rust 4 before wiring execution. |
+| 5. CAD parser (parse_stl_bytes) bounds | PASS | Low | crates/vortex-ir/src/cad_import.rs:152-163 validates bytes.len() >= 84 + tri_count*50 before the parse loop, so triangle vectors grow only within the supplied buffer (allocation O(input), no untrusted pre-allocation). ASCII branch (cad_import.rs:130-150) allocates O(input). Low: no explicit max file-size/triangle cap; callers must bound file reads, and 84 + tri_count*50 should use checked arithmetic on 32-bit targets. |
+
+Verdict: PASS. No Critical or High findings. Item 5 verdict supersedes the earlier FAIL row in this file: the binary STL path bounds-checks against buffer length before allocating (cad_import.rs:157), so the earlier "unbounded allocation" claim is corrected to PASS (Low). Deferred to Phase Rust 4: shell-string hardening (item 4) before any execution path is wired.

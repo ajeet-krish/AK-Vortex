@@ -16,3 +16,12 @@ Last updated: 2026-12-08
 - The ignored parity test is an explicit gate. Remove the `#[ignore]` attribute only after the WGSL boundary-condition ordering is aligned with the CPU solver and the measured RMS drops below 0.01.
 - The C++ build directory was stale from a different source path and was recreated from scratch before the run.
 - No simulation runs were performed in Phase Rust 0; physics and validation parity are Phase Rust 1 acceptance criteria.
+
+## Phase Rust 1, first slice (2026-12-08)
+
+| Test | Command | Result |
+|------|---------|--------|
+| Reference case CPU run gate | `tests::reference_cases_run_stably_on_cpu` | PASS, cylinder, step and orifice each ran 150 CPU LBM steps with no divergence and finite fields |
+| Workspace suite | `cargo test --workspace` | PASS, 6 suites green; vortex-lbm 5 passed and 1 ignored parity gate |
+
+Note: this slice establishes that the three reference cases run stably through the Rust CPU solver. Quantitative agreement with Ghia, Armaly and ISO 5167 remains a Phase Rust 1 acceptance gate and is not yet proven.
