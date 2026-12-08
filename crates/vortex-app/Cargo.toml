@@ -1,0 +1,11 @@
+[package]
+name = "vortex-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+vortex-ir = { path = "../vortex-ir" }
+vortex-render = { path = "../vortex-render" }
+image.workspace = true
+smallvec.workspace = true

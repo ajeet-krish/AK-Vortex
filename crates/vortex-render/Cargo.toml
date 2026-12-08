@@ -1,0 +1,12 @@
+[package]
+name = "vortex-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vortex-ir = { path = "../vortex-ir" }
+wgpu.workspace = true
+pollster.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+glam.workspace = true
