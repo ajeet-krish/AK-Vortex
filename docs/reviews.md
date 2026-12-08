@@ -4,7 +4,7 @@ Last updated: 2026-12-08
 
 ## Phase Rust 0: correctness gate and Tauri freeze (2026-12-08)
 
-Evidence gathered by orchestrator after the delegated reviewer failed to produce output in this session. All commands were run locally in the repository root.
+Evidence gathered by the orchestrator after the delegated reviewer was slow to produce output. All commands were run locally in the repository root.
 
 | Check | Verdict | Evidence |
 |-------|---------|----------|
@@ -41,24 +41,11 @@ PASS for Phase Rust 0 exit. No blocking defects in the changed surface. Two Medi
 
 Verdict: no Critical or High issues. One Medium issue (CAD parser bounds) is open and tracked for Phase Rust 4; one Medium shell-string issue is deferred until the runner is wired.
 
-## 2026-12-08 - Phase 0: Rust Workspace Post-Implementation Review
-
-Verdict: PASS
-
-| Severity | File:Line | Issue | Fix |
-|----------|-----------|-------|-----|
-| Low | crates/vortex-agent/src/agent.rs:64-77 | Sanitizer logic duplicated inline from crates/vortex-app/src/state.rs:14-31 (safe_case_token is private to vortex-app) | Move safe_case_token into vortex-ir and reuse in both crates |
-| Low | crates/vortex-lbm/src/gpu_solver.rs:39-46 | CPU fallback when auto-LES triggers is silent; user sees no note that GPU was declined | Surface "CPU fallback (LES/ChannelFlow)" in telemetry backend string |
-| Low | .github/workflows/ci.yml:46 | New #[ignore] parity gate does not run under plain `cargo test --workspace` | Add a `cargo test --workspace -- --include-ignored` step or document why the gate stays manual |
-| Info | cf-desktop/src-tauri/src/plot_gen.rs:113,115 | Comment separator lines use long hyphen runs; AGENTS.md prefers `--` (out of scope, pre-existing) | Cosmetic cleanup during cf-desktop dual-run window |
-
-All checks PASS: colormap default (field.rs:27), test update (lib.rs:47-54), path traversal prevention on all three export paths via safe_case_token (state.rs:14-31, 441-518) and agent out_dir (agent.rs:64-78), GPU guard correctness with CPU fallback (gpu_solver.rs:39-46, lib.rs:18-21), PINN demo disclosure accuracy (model.rs:1-9, state.rs:250-253), CI YAML validity (ci.yml:36-46), deprecation freeze notice (cf-desktop/DEPRECATED.md), and naming/indent conventions.
-
 ## Phase Rust 0 delegated review verdict (2026-12-08)
 
 The delegated reviewer returned PASS after the orchestrator completed the review. It confirmed all nine checks and added three Low items:
 
-- Low: crates/vortex-agent/src/agent.rs:64-77 duplicates the sanitizer in crates/vortex-app/src/state.rs:14-31. Promote `safe_case_token` into vortex-ir during Phase Rust 4 (HB-027 recurrence).
+- Low: crates/vortex-agent/src/agent.rs:64-77 duplicates the sanitizer in crates/vortex-app/src/state.rs:14-31. Promote `safe_case_token` into vortex-ir during Phase Rust 4 (HB-027 occurrence 10).
 - Low: the ignored parity gate is not executed by plain `cargo test --workspace`. It stays a manual gate by design; CI documents this.
 - Low: CPU fallback after GPU decline is silent. Surface the reason in `SolverTelemetry.backend` during Phase Rust 4.
 
