@@ -3,6 +3,7 @@ pub mod cad_import;
 pub mod case;
 pub mod field;
 pub mod geometry;
+pub mod grid;
 
 pub use boundary::{BoundaryCondition, BoundaryKind};
 pub use cad_import::{

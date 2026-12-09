@@ -177,3 +177,23 @@ Recommended fix for a later phase: a non-equilibrium extrapolation outlet that p
 ### Not verified here
 
 The GPUI render path itself cannot be exercised headlessly in this environment, so button layout and the visual Running indicator are confirmed by compilation and inspection only. The run state machine, cancellation and system info are covered by the two tests above.
+
+## Phase Rust 3: geometry and case setup parity (2026-12-08)
+
+| Test | Command | Result |
+|------|---------|--------|
+| Grid validation and presets | `cargo test -p vortex-ir grid::` | PASS, 6 tests covering bounds errors, cell-count and RAM warnings, quality scaling with round-to-16 and clamping, aspect ratio, and formatters |
+| Quality presets idempotent | `cargo test -p vortex-app quality_presets_are_idempotent` | PASS after a fix, see below |
+| Validation blocks a run | `cargo test -p vortex-app invalid_grid_blocks_a_run` | PASS, a 16-cell grid is rejected and `begin_run` does not advance the solver |
+| Geometry removal | `cargo test -p vortex-app remove_geometry_drops_only_the_named_entity` | PASS, removes exactly the named entity and treats an unknown id as a no-op |
+| Workspace suite | `cargo test --workspace` | PASS |
+| Long gates | `cargo test --release -p vortex-lbm -- --ignored` | PASS, 4 of 4 |
+| C++ reference suite | `./build/LBM_Tests` | PASS, 12/12 |
+
+### Bug the tests caught
+
+`apply_quality` computed the grid from `grid_base_nx`/`grid_base_ny` and then called `set_grid_size`, which also refreshes that base. The preset result therefore became the new reference and a second application compounded: applying High twice turned a 512x208 base into 1024x416. The test failed at exactly that assertion. `apply_quality` now snapshots and restores the base across the call, so a preset never becomes the new reference while manual grid edits still do. Logged as HB-039 with a test as its deterministic check.
+
+### Note on `simulation_parameters.md`
+
+The pre-simulation parameter cross-check described in AGENTS.md targets the legacy C++ toolchain and `run_all_sims.py`. That document specifies legacy grids (512x512 cavity, 3200x600 step) that differ from the Rust presets our Ghia and Armaly gates validate against, so no cross-check against it was carried into vortex-app. The Rust application instead validates its own parameters before every run, which is the same guarantee for the solver that now runs.

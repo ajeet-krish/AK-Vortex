@@ -77,7 +77,8 @@ pub fn render_browser_tree(
                 .gap(px(2.0))
                 .px(px(6.0))
                 .children(case.geometry.iter().enumerate().map(|(idx, ent)| {
-                    let id = ent.id.clone();
+                    let vis_id = ent.id.clone();
+                    let del_id = ent.id.clone();
                     div()
                         .id(("geo-item", idx))
                         .flex()
@@ -86,21 +87,38 @@ pub fn render_browser_tree(
                         .px(px(6.0))
                         .py(px(4.0))
                         .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(BG_HOVER)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.state.toggle_geometry_visibility(&id);
-                            cx.notify();
-                        }))
                         .child(
                             div()
+                                .id(("geo-name", idx))
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(12.0))
                                 .text_color(rgb(if ent.visible {
                                     INK_PRIMARY
                                 } else {
                                     INK_MUTED
                                 }))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(BG_HOVER)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.toggle_geometry_visibility(&vis_id);
+                                    cx.notify();
+                                }))
                                 .child(ent.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(("geo-remove", idx))
+                                .px(px(6.0))
+                                .text_size(px(12.0))
+                                .text_color(rgb(INK_MUTED))
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(rgb(INK_PRIMARY)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.remove_geometry(&del_id);
+                                    cx.notify();
+                                }))
+                                .child("x"),
                         )
                         .child(
                             div()

@@ -43,10 +43,10 @@ Frontend surface verified in `cf-desktop/src/` mapped to `crates/vortex-app/src/
 
 | Tauri frontend component | vortex-app equivalent | Status | Gap note |
 |--------------------------|----------------------|--------|---------|
-| GeometryEditor.tsx | `browser_tree` + geometry commands | Should | editor UX not yet at parity |
-| ObstacleTree.tsx | `browser_tree` obstacle nodes | Should | tree interactions partial |
+| GeometryEditor.tsx | add circle/rect/polygon/NACA, delete, visibility | Should | move and resize still missing |
+| ObstacleTree.tsx | `browser_tree` with visibility and delete | Should | no reorder or per-entity edit |
 | FeatureTree.tsx | `browser_tree` feature nodes | Should | feature editing partial |
-| GridConfigPanel.tsx | none | Must | grid config needed for runs |
+| GridConfigPanel.tsx | quality presets and validation in `state.rs` | **Done** | grid config needed for runs |
 | FlowCanvas.tsx | `viewport_pane` + ViewportRenderer | Must | primary viewer |
 | DeckGLFlowCanvas.tsx | none | Deferred | WebGL deck path not ported |
 | ConvergencePlot.tsx | none | Deferred | tied to sweep/GCI |
@@ -56,8 +56,8 @@ Frontend surface verified in `cf-desktop/src/` mapped to `crates/vortex-app/src/
 | renderer/ (WebGL passes, FrameCache, FrameWorker) | `ViewportRenderer` | Must | FrameCache/FrameWorker not ported |
 | utils/binaryFrame.ts (magic `0x4C424D31`) | none | Deferred | legacy data, debugging only |
 | utils/naca.ts | `vortex_ir::generate_naca4_points` | Should | NACA input generation |
-| config/gridPresets.ts | none | Must | presets feed grid config |
-| config/gridValidation.ts | none | Must | validation before runs |
+| config/gridPresets.ts | `vortex_ir::grid` quality presets | **Done** | presets feed grid config |
+| config/gridValidation.ts | `vortex_ir::grid::validate_grid` | **Done** | validation before runs |
 
 ## Deferred by Decision
 

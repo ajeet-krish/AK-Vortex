@@ -11,6 +11,10 @@ use vortex_ir::{
 use vortex_lbm::LbmEngine;
 use vortex_render::{CameraPreset, OrbitCamera, ViewportRenderer};
 
+/// Step budget used only for runtime and disk estimates before a run. The
+/// application runs interactively, so there is no fixed step count.
+const PLANNING_STEPS: u64 = 100_000;
+
 fn safe_case_token(id: &str) -> String {
     let token: String = id
         .chars()
@@ -76,6 +80,10 @@ pub struct AgentMessage {
 pub struct WorkbenchState {
     pub cases: Vec<CaseDocument>,
     pub active_case_idx: usize,
+    /// Grid the quality presets scale from. Manual grid changes and case
+    /// switches refresh it, so a preset never compounds on itself.
+    pub grid_base_nx: u32,
+    pub grid_base_ny: u32,
     pub active_ribbon_tab: RibbonTab,
     pub active_field: FieldKind,
     pub active_colormap: Colormap,
@@ -112,10 +120,14 @@ impl WorkbenchState {
         let lbm_backend = lbm.backend_label().to_string();
         let telemetry = lbm.step(60);
         let snapshot = lbm.snapshot();
+        let grid_base_nx = cases[0].grid.nx;
+        let grid_base_ny = cases[0].grid.ny;
 
         let mut state = Self {
             cases,
             active_case_idx: 0,
+            grid_base_nx,
+            grid_base_ny,
             active_ribbon_tab: RibbonTab::Post,
             active_field: FieldKind::VelocityMag,
             active_colormap: Colormap::Turbo,
@@ -187,6 +199,8 @@ impl WorkbenchState {
     pub fn select_case(&mut self, idx: usize) {
         if idx < self.cases.len() {
             self.active_case_idx = idx;
+            self.grid_base_nx = self.cases[idx].grid.nx;
+            self.grid_base_ny = self.cases[idx].grid.ny;
             let default_field = if self.cases[idx].fluid.mach > 0.5 {
                 FieldKind::Mach
             } else {
@@ -352,6 +366,33 @@ impl WorkbenchState {
         self.reinit_solver_and_warmup(30);
     }
 
+    /// Add a diamond-shaped polygon obstacle in the flow path.
+    pub fn add_polygon(&mut self) {
+        let count = self.active_case().geometry.len() + 1;
+        let lx = self.active_case().grid.lx;
+        let ly = self.active_case().grid.ly;
+        let cx = lx * 0.35;
+        let cy = ly * 0.50;
+        let hw = lx * 0.05;
+        let hh = ly * 0.10;
+        self.active_case_mut().geometry.push(GeometryEntity {
+            id: format!("geo-polygon-{count}"),
+            name: format!("Polygon {count}"),
+            visible: true,
+            kind: GeometryKind::Polygon {
+                points: vec![
+                    Point2::new(cx, cy + hh),
+                    Point2::new(cx + hw, cy),
+                    Point2::new(cx, cy - hh),
+                    Point2::new(cx - hw, cy),
+                ],
+            },
+        });
+        self.console_logs
+            .push(format!("[cad] Added Polygon {count}"));
+        self.reinit_solver_and_warmup(30);
+    }
+
     pub fn add_naca_airfoil(&mut self, digits: &str, aoa_deg: f64) {
         let count = self.active_case().geometry.len() + 1;
         let lx = self.active_case().grid.lx;
@@ -390,8 +431,76 @@ impl WorkbenchState {
     pub fn set_grid_size(&mut self, nx: u32, ny: u32) {
         self.active_case_mut().grid.nx = nx;
         self.active_case_mut().grid.ny = ny;
+        self.grid_base_nx = nx;
+        self.grid_base_ny = ny;
         self.console_logs.push(format!("[mesh] Grid set to {nx}x{ny}"));
-        self.reinit_solver_and_warmup(30);
+        if self.report_validation() {
+            self.reinit_solver_and_warmup(30);
+        }
+    }
+
+    /// Validate the active case before running. RAM percentage is skipped
+    /// because no system memory probe is available to the application yet.
+    pub fn validate_active_case(&self) -> vortex_ir::grid::GridValidation {
+        let case = self.active_case();
+        vortex_ir::grid::validate_grid(case.grid.nx, case.grid.ny, PLANNING_STEPS, None)
+    }
+
+    /// Log validation output and report whether a run may proceed.
+    fn report_validation(&mut self) -> bool {
+        let result = self.validate_active_case();
+        for error in &result.errors {
+            self.console_logs.push(format!("[validate] error: {error}"));
+        }
+        for warning in &result.warnings {
+            self.console_logs.push(format!("[validate] warning: {warning}"));
+        }
+        if !result.errors.is_empty() {
+            self.console_logs.push(format!(
+                "[validate] blocked: {} error(s), {} warning(s)",
+                result.errors.len(),
+                result.warnings.len()
+            ));
+        }
+        result.is_valid()
+    }
+
+    /// Apply a quality level to the stored base grid.
+    pub fn apply_quality(&mut self, quality: vortex_ir::grid::QualityLevel) {
+        let (nx, ny) = vortex_ir::grid::grid_for_quality(
+            self.grid_base_nx,
+            self.grid_base_ny,
+            quality,
+        );
+        self.console_logs.push(format!(
+            "[mesh] {} preset: base {}x{} -> {nx}x{}",
+            quality.label(),
+            self.grid_base_nx,
+            self.grid_base_ny,
+            ny
+        ));
+        // set_grid_size refreshes the base for manual edits, but a preset must
+        // not become the new reference or repeated applications would compound.
+        let base_nx = self.grid_base_nx;
+        let base_ny = self.grid_base_ny;
+        self.set_grid_size(nx, ny);
+        self.grid_base_nx = base_nx;
+        self.grid_base_ny = base_ny;
+    }
+
+    /// Remove a geometry entity by id and rebuild the solver.
+    pub fn remove_geometry(&mut self, entity_id: &str) {
+        let name = self
+            .active_case_mut()
+            .geometry
+            .iter()
+            .find(|g| g.id == entity_id)
+            .map(|g| g.name.clone());
+        if let Some(name) = name {
+            self.active_case_mut().geometry.retain(|g| g.id != entity_id);
+            self.console_logs.push(format!("[cad] Removed {name}"));
+            self.reinit_solver_and_warmup(30);
+        }
     }
 
     pub fn cycle_boundary_kind(&mut self, bc_id: &str) {
@@ -547,6 +656,9 @@ impl WorkbenchState {
         if self.running {
             return;
         }
+        if !self.report_validation() {
+            return;
+        }
         self.lbm.clear_cancel();
         self.running = true;
         self.console_logs.push(format!(
@@ -682,5 +794,89 @@ mod tests {
         assert!(info.contains("threads"), "system info must report thread count: {info}");
         assert!(info.contains("LBM"), "system info must report the solver backend: {info}");
         assert!(!state.lbm.backend_label().is_empty());
+    }
+
+    #[test]
+    fn quality_presets_are_idempotent() {
+        let mut state = WorkbenchState::new();
+        let base_nx = state.grid_base_nx;
+        let base_ny = state.grid_base_ny;
+
+        state.apply_quality(vortex_ir::grid::QualityLevel::High);
+        let first = (
+            state.active_case().grid.nx,
+            state.active_case().grid.ny,
+        );
+        assert_ne!(
+            (first.0, first.1),
+            (base_nx, base_ny),
+            "a quality preset must change the grid"
+        );
+
+        // Applying the same preset again must return to the same result rather
+        // than compounding on the already scaled grid.
+        state.apply_quality(vortex_ir::grid::QualityLevel::High);
+        let second = (
+            state.active_case().grid.nx,
+            state.active_case().grid.ny,
+        );
+        assert_eq!(first, second, "applying a preset twice must not compound");
+        assert_eq!(
+            (state.grid_base_nx, state.grid_base_ny),
+            (base_nx, base_ny),
+            "the base grid must stay the reference for presets"
+        );
+    }
+
+    #[test]
+    fn invalid_grid_blocks_a_run() {
+        let mut state = WorkbenchState::new();
+        assert!(state.validate_active_case().is_valid());
+
+        // 16 is below GRID_MIN, so validation must fail.
+        state.set_grid_size(16, 64);
+        assert!(
+            !state.validate_active_case().is_valid(),
+            "a sub-minimum grid must be rejected"
+        );
+
+        let before = state.frame_step;
+        state.begin_run();
+        assert!(!state.running, "an invalid grid must block the run");
+        assert_eq!(
+            state.frame_step, before,
+            "a blocked run must not advance the solver"
+        );
+    }
+
+    #[test]
+    fn remove_geometry_drops_only_the_named_entity() {
+        let mut state = WorkbenchState::new();
+        state.add_circle();
+        state.add_polygon();
+        let total = state.active_case().geometry.len();
+        assert!(total >= 2, "expected at least two entities");
+
+        let id = state.active_case().geometry[0].id.clone();
+        let name = state.active_case().geometry[0].name.clone();
+        state.remove_geometry(&id);
+        assert_eq!(
+            state.active_case().geometry.len(),
+            total - 1,
+            "the named entity must be removed"
+        );
+        assert!(
+            state
+                .active_case()
+                .geometry
+                .iter()
+                .all(|g| g.id != id),
+            "the removed id must be gone"
+        );
+
+        // An id that does not exist must be a no-op.
+        state.remove_geometry("does-not-exist");
+        assert_eq!(state.active_case().geometry.len(), total - 1);
+        let _ = name;
     }
 }

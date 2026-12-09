@@ -197,6 +197,10 @@ pub fn render_ribbon(state: &WorkbenchState, cx: &mut Context<WorkbenchApp>) -> 
                                 this.state.add_naca_airfoil("4412", 8.0);
                                 cx.notify();
                             })))
+                            .child(ribbon_action_btn("add-polygon", "+ Polygon", cx.listener(|this, _, _, cx| {
+                                this.state.add_polygon();
+                                cx.notify();
+                            })))
                         })
                         .when(state.active_ribbon_tab == RibbonTab::Physics, |el| {
                             el.child(ribbon_action_btn("re-down", "Re -50", cx.listener(|this, _, _, cx| {
@@ -213,16 +217,20 @@ pub fn render_ribbon(state: &WorkbenchState, cx: &mut Context<WorkbenchApp>) -> 
                             })))
                         })
                         .when(state.active_ribbon_tab == RibbonTab::Mesh, |el| {
-                            el.child(ribbon_action_btn("grid-128", "128x64", cx.listener(|this, _, _, cx| {
-                                this.state.set_grid_size(128, 64);
+                            el.child(ribbon_action_btn("grid-draft", "Draft", cx.listener(|this, _, _, cx| {
+                                this.state.apply_quality(vortex_ir::grid::QualityLevel::Draft);
                                 cx.notify();
                             })))
-                            .child(ribbon_action_btn("grid-256", "256x100", cx.listener(|this, _, _, cx| {
-                                this.state.set_grid_size(256, 100);
+                            .child(ribbon_action_btn("grid-standard", "Standard", cx.listener(|this, _, _, cx| {
+                                this.state.apply_quality(vortex_ir::grid::QualityLevel::Standard);
                                 cx.notify();
                             })))
-                            .child(ribbon_action_btn("grid-320", "320x160", cx.listener(|this, _, _, cx| {
-                                this.state.set_grid_size(320, 160);
+                            .child(ribbon_action_btn("grid-high", "High", cx.listener(|this, _, _, cx| {
+                                this.state.apply_quality(vortex_ir::grid::QualityLevel::High);
+                                cx.notify();
+                            })))
+                            .child(ribbon_action_btn("grid-ultra", "Ultra", cx.listener(|this, _, _, cx| {
+                                this.state.apply_quality(vortex_ir::grid::QualityLevel::Ultra);
                                 cx.notify();
                             })))
                         })

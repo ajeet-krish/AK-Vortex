@@ -151,3 +151,28 @@ PASS for the validation gates. Three physics defects were found and fixed by bui
 ### Verdict
 
 PASS. Phase Rust 1b exit criteria met at the state-machine and parity level.
+
+## Phase Rust 3: grid validation, presets and geometry (2026-12-08)
+
+| Check | Verdict | Evidence |
+|-------|---------|----------|
+| Validation ported with original constants | PASS | crates/vortex-ir/src/grid.rs keeps 305 bytes per node, 1M node-steps per second, 2M and 8M cell thresholds, 50 and 80 percent RAM thresholds, bounds 32 to 4096 |
+| Formatters match legacy output | PASS | grid.rs tests assert exact byte and runtime strings against the legacy formatter |
+| Invalid grid blocks a run | PASS | begin_run calls report_validation and returns early on errors; state.rs test proves frame_step does not advance |
+| Presets do not compound | PASS | after the HB-039 fix, applying High twice yields the same grid; state.rs test covers it |
+| Base grid survives manual edits | PASS | set_grid_size refreshes the base, select_case resets it, so presets track the case reference |
+| Geometry can be added and removed | PASS | add_polygon added; browser_tree delete removes by id; unknown ids are a no-op |
+| Polygon works end to end | PASS | GeometryKind::Polygon is rasterised in vortex-lbm config.rs, labelled in vortex-ir geometry.rs, and drawn at vortex-render viewport.rs:160 |
+| GPUI interactive element correctness | PASS | name and delete controls both carry `.id(...)`, which is what makes them `StatefulInteractiveElement` and therefore provides `on_click` |
+| Tests and gates green | PASS | workspace suite, 4 long gates, C++ 12/12 |
+
+### Findings
+
+- High, fixed (HB-039): `apply_quality` compounded because `set_grid_size` refreshed the base it read from. Caught by `quality_presets_are_idempotent`. Deterministic check now in place.
+- Medium, fixed: the geometry row had no delete affordance at all, because the whole row was a single click target for visibility. The row is now split into a name control and a delete control, each with its own id.
+- Low, open: geometry still has no move or resize, so a placed obstacle can only be deleted and re-added. Listed as a Should gap in the parity matrix rather than silently closed.
+- Information: `simulation_parameters.md` is not cross-checked by the Rust app because it documents the legacy toolchain, which is debugging-only by decision. Recorded in docs/tests.md.
+
+### Verdict
+
+PASS for the three Must rows (GridConfigPanel, gridPresets, gridValidation). Geometry editing is partially closed with add, delete and visibility, while move and resize remain open.
