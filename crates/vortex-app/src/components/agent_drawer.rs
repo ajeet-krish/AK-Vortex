@@ -154,7 +154,9 @@ pub fn render_agent_drawer(
                         })
                 })),
         )
-        // Composer Footer (Quick Agent Prompts + BYOK Model Selector)
+        // Composer Footer (Quick Agent Prompts + Provider Status)
+        // The agent is a local keyword planner; the provider line records
+        // intent only and makes no network calls.
         .child(
             div()
                 .p(px(10.0))

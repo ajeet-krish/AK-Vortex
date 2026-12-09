@@ -197,3 +197,27 @@ The GPUI render path itself cannot be exercised headlessly in this environment, 
 ### Note on `simulation_parameters.md`
 
 The pre-simulation parameter cross-check described in AGENTS.md targets the legacy C++ toolchain and `run_all_sims.py`. That document specifies legacy grids (512x512 cavity, 3200x600 step) that differ from the Rust presets our Ghia and Armaly gates validate against, so no cross-check against it was carried into vortex-app. The Rust application instead validates its own parameters before every run, which is the same guarantee for the solver that now runs.
+
+## Phase Rust 4: agent honesty and hardening (2026-12-08)
+
+| Test | Command | Result |
+|------|---------|--------|
+| Case token sanitiser | `cargo test -p vortex-ir safe_case_token_strips_path_separators` | PASS, 7 cases including `../../etc/passwd` to `etc_passwd` and `..` to `case` |
+| CAD input bounds | `cargo test -p vortex-ir cad_import` | PASS, 15 tests including rejected oversized input and an enormous STL triangle count |
+| OpenFOAM command safety | `cargo test -p vortex-openfoam` | PASS, 8 tests including metacharacter host neutralised and unsafe solver name rejected |
+| GPU decline surfaced | `cargo test -p vortex-lbm gpu_decline_is_surfaced_in_backend_label` | PASS, declined path reports the suffix, direct CPU path does not |
+| Workspace suite | `cargo test --workspace` | PASS |
+| Long gates | `cargo test --release -p vortex-lbm -- --ignored` | PASS, 4 of 4 |
+| C++ reference suite | `./build/LBM_Tests` | PASS, 12/12 |
+
+### Hardening items closed
+
+- **HB-027 occurrence 10.** `safe_case_token` existed twice, once private in `vortex-app/src/state.rs` and once inline in `vortex-agent/src/agent.rs`. Both now call the single `vortex_ir::safe_case_token`, which carries tests for path separators and the empty-input fallback. Marked closed in the backlog.
+- **OpenFOAM shell strings.** `build_launch_command` interpolated `image`, `host`, `remote_dir` and `solver_name` unquoted. Every value is now passed through `shell_quote`, and `solver_name` must be alphanumeric plus underscore or it is replaced by a quoted placeholder. Tests cover a metacharacter host and an injected solver name.
+- **CAD parser input.** Added a 64 MiB ceiling on all four public parsers and replaced the binary STL length arithmetic with `checked_mul` and `checked_add`, so a hostile triangle count returns an error rather than overflowing on a 32-bit target.
+- **Provider honesty.** Labels claimed `(BYOK)` for Claude, Gemini and OpenAI while `CfdAgent` makes no network calls at all. They now read `(not connected)`, the enum documents that it records intent only, and the unused `env_var` and `has_credentials` methods were deleted rather than left implying credential handling that does not exist.
+- **Silent GPU fallback.** `LbmEngine` now carries `gpu_declined`, and `backend_label` reports `CPU-LBM (rayon, GPU declined)` when the caller asked for GPU and the kernel declined.
+
+### Note on the GPU label
+
+Because `gpu_parity_verified()` currently returns `false`, every `prefer_gpu` call reports the declined suffix until the ignored parity test is re-enabled. That is deliberate: the status bar now tells the truth about which backend is running instead of implying GPU is in use.

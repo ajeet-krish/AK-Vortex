@@ -50,6 +50,31 @@ impl Default for InletProfile {
     }
 }
 
+/// Sanitize an identifier so it can be used as a single path segment.
+///
+/// Every character outside ASCII alphanumeric, `-` and `_` becomes `_`,
+/// leading and trailing underscores are trimmed, and an identifier that
+/// leaves nothing usable falls back to `case`. A case id therefore cannot
+/// escape the directory it is written into.
+pub fn safe_case_token(id: &str) -> String {
+    let token: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = token.trim_matches('_');
+    if trimmed.is_empty() {
+        "case".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FluidParams {
     pub reynolds: f64,
@@ -404,5 +429,21 @@ impl CaseDocument {
             // The legacy solver uses the full channel height as the Reynolds reference.
             ref_length: Some(1.0),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_case_token;
+
+    #[test]
+    fn safe_case_token_strips_path_separators() {
+        assert_eq!(safe_case_token("case-cavity-re400"), "case-cavity-re400");
+        assert_eq!(safe_case_token("../../etc/passwd"), "etc_passwd");
+        assert_eq!(safe_case_token("a/b\\c"), "a_b_c");
+        assert_eq!(safe_case_token(".."), "case");
+        assert_eq!(safe_case_token("///"), "case");
+        assert_eq!(safe_case_token("_leading_and_trailing_"), "leading_and_trailing");
+        assert_eq!(safe_case_token(""), "case");
     }
 }

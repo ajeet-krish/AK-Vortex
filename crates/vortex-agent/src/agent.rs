@@ -1,4 +1,4 @@
-use vortex_ir::{CaseDocument, FieldSnapshot, SolverTelemetry};
+use vortex_ir::{safe_case_token, CaseDocument, FieldSnapshot, SolverTelemetry};
 
 use crate::provider::LlmProvider;
 use crate::tools::{execute_tool, CfdToolCall, ExecutedTool};
@@ -61,19 +61,7 @@ impl CfdAgent {
         }
 
         if lower.contains("openfoam") {
-            let token: String = case
-                .id
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let token = token.trim_matches('_');
-            let token = if token.is_empty() { "case" } else { token };
+            let token = safe_case_token(&case.id);
             let out_dir = format!("output/v2_exports/{token}_openfoam");
             plan.push(CfdToolCall::ExportOpenFoam { out_dir });
         }

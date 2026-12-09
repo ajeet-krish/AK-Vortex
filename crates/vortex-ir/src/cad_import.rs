@@ -1,5 +1,9 @@
 use crate::geometry::{GeometryEntity, GeometryKind, MeshFormat, Point2, Point3};
 
+/// Ceiling on untrusted input accepted by the parsers, so a hostile file
+/// cannot exhaust memory before any structural check runs.
+const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedGeometry {
     pub name: String,
@@ -119,6 +123,14 @@ fn convex_hull_2d(mut pts: Vec<Point2>) -> Vec<Point2> {
 }
 
 pub fn parse_stl_bytes(name: &str, bytes: &[u8]) -> Result<ImportedGeometry, String> {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(format!(
+            "STL input of {} bytes exceeds the {} byte limit",
+            bytes.len(),
+            MAX_INPUT_BYTES
+        ));
+    }
+
     let is_ascii = bytes.starts_with(b"solid")
         && std::str::from_utf8(&bytes[..bytes.len().min(512)])
             .map(|s| s.contains("facet"))
@@ -153,7 +165,9 @@ pub fn parse_stl_bytes(name: &str, bytes: &[u8]) -> Result<ImportedGeometry, Str
             return Err("Binary STL too short (< 84 bytes)".to_string());
         }
         let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
-        let expected = 84 + tri_count * 50;
+        let expected = 84_usize
+            .checked_add(tri_count.checked_mul(50).ok_or("STL triangle count overflows")?)
+            .ok_or("STL triangle count overflows")?;
         if bytes.len() < expected {
             return Err(format!(
                 "Binary STL truncated: expected {} bytes, got {}",
@@ -195,6 +209,14 @@ pub fn parse_stl_bytes(name: &str, bytes: &[u8]) -> Result<ImportedGeometry, Str
 }
 
 pub fn parse_svg_str(name: &str, svg: &str) -> Result<ImportedGeometry, String> {
+    if svg.len() > MAX_INPUT_BYTES {
+        return Err(format!(
+            "SVG input of {} bytes exceeds the {} byte limit",
+            svg.len(),
+            MAX_INPUT_BYTES
+        ));
+    }
+
     let mut contour_2d = Vec::new();
 
     if let Some(poly_pos) = svg.find("<polygon") {
@@ -260,6 +282,14 @@ fn extract_xml_attr_f64(tag_slice: &str, attr: &str) -> Option<f64> {
 }
 
 pub fn parse_dxf_str(name: &str, dxf: &str) -> Result<ImportedGeometry, String> {
+    if dxf.len() > MAX_INPUT_BYTES {
+        return Err(format!(
+            "DXF input of {} bytes exceeds the {} byte limit",
+            dxf.len(),
+            MAX_INPUT_BYTES
+        ));
+    }
+
     let lines: Vec<&str> = dxf.lines().map(|l| l.trim()).collect();
     let mut contour_2d = Vec::new();
     let mut i = 0;
@@ -324,6 +354,14 @@ pub fn parse_dxf_str(name: &str, dxf: &str) -> Result<ImportedGeometry, String> 
 }
 
 pub fn parse_step_str(name: &str, step: &str) -> Result<ImportedGeometry, String> {
+    if step.len() > MAX_INPUT_BYTES {
+        return Err(format!(
+            "STEP input of {} bytes exceeds the {} byte limit",
+            step.len(),
+            MAX_INPUT_BYTES
+        ));
+    }
+
     let mut pts3 = Vec::new();
 
     for line in step.lines() {
@@ -400,5 +438,25 @@ mod tests {
         assert_eq!(g_step.contour_2d.len(), 3);
         let ent = g_step.to_geometry_entity("step-1".into(), 2.5, 1.0);
         assert!(matches!(ent.kind, GeometryKind::Polygon { .. }));
+    }
+
+    #[test]
+    fn rejects_enormous_binary_stl_triangle_count() {
+        let mut bin = vec![0u8; 84];
+        bin[80..84].copy_from_slice(&u32::MAX.to_le_bytes());
+        let err = parse_stl_bytes("huge_count", &bin).expect_err("enormous tri count must be rejected");
+        assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn rejects_input_over_size_limit() {
+        let oversized = vec![0u8; MAX_INPUT_BYTES + 1];
+        let err = parse_stl_bytes("oversized", &oversized).expect_err("oversized STL must be rejected");
+        assert!(err.contains(&MAX_INPUT_BYTES.to_string()));
+
+        let oversized_svg = " ".repeat(MAX_INPUT_BYTES + 1);
+        let err = parse_svg_str("oversized", &oversized_svg)
+            .expect_err("oversized SVG must be rejected");
+        assert!(err.contains(&MAX_INPUT_BYTES.to_string()));
     }
 }

@@ -1,5 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+/// Model provider the agent would use once live inference exists.
+///
+/// No network calls are made today: `CfdAgent` runs a local keyword
+/// planner, so selecting a provider only records intent. The labels say
+/// so explicitly rather than implying a working connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LlmProvider {
     Local,
@@ -13,27 +18,10 @@ impl LlmProvider {
     pub fn label(&self) -> &'static str {
         match self {
             LlmProvider::Local => "Local Planner",
-            LlmProvider::Claude => "Claude (BYOK)",
-            LlmProvider::Gemini => "Gemini (BYOK)",
-            LlmProvider::OpenAi => "OpenAI (BYOK)",
-            LlmProvider::Ollama => "Ollama (Local)",
-        }
-    }
-
-    pub fn env_var(&self) -> Option<&'static str> {
-        match self {
-            LlmProvider::Local => None,
-            LlmProvider::Claude => Some("ANTHROPIC_API_KEY"),
-            LlmProvider::Gemini => Some("GEMINI_API_KEY"),
-            LlmProvider::OpenAi => Some("OPENAI_API_KEY"),
-            LlmProvider::Ollama => Some("OLLAMA_HOST"),
-        }
-    }
-
-    pub fn has_credentials(&self) -> bool {
-        match self.env_var() {
-            None => true,
-            Some(var) => std::env::var(var).map(|v| !v.is_empty()).unwrap_or(false),
+            LlmProvider::Claude => "Claude (not connected)",
+            LlmProvider::Gemini => "Gemini (not connected)",
+            LlmProvider::OpenAi => "OpenAI (not connected)",
+            LlmProvider::Ollama => "Ollama (not connected)",
         }
     }
 

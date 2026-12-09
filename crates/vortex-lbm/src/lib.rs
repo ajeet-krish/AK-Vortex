@@ -11,7 +11,11 @@ pub use gpu_solver::GpuLbmSolver;
 
 pub enum LbmEngine {
     Gpu(GpuLbmSolver),
-    Cpu(CpuLbmSolver),
+    Cpu {
+        solver: CpuLbmSolver,
+        /// Set when the caller asked for GPU and the kernel declined.
+        gpu_declined: bool,
+    },
 }
 
 impl LbmEngine {
@@ -21,40 +25,54 @@ impl LbmEngine {
             if let Some(gpu) = GpuLbmSolver::try_new(cfg.clone()) {
                 return Self::Gpu(gpu);
             }
+            return Self::Cpu {
+                solver: CpuLbmSolver::new(cfg),
+                gpu_declined: true,
+            };
         }
-        Self::Cpu(CpuLbmSolver::new(cfg))
+        Self::Cpu {
+            solver: CpuLbmSolver::new(cfg),
+            gpu_declined: false,
+        }
     }
 
     pub fn step(&mut self, n_steps: u32) -> SolverTelemetry {
         match self {
             LbmEngine::Gpu(s) => s.step(n_steps),
-            LbmEngine::Cpu(s) => s.step(n_steps),
+            LbmEngine::Cpu { solver, .. } => solver.step(n_steps),
         }
     }
 
     pub fn snapshot(&self) -> FieldSnapshot {
         match self {
             LbmEngine::Gpu(s) => s.snapshot(),
-            LbmEngine::Cpu(s) => s.snapshot(),
+            LbmEngine::Cpu { solver, .. } => solver.snapshot(),
         }
     }
 
     pub fn backend_label(&self) -> &str {
         match self {
             LbmEngine::Gpu(s) => s.backend_label(),
-            LbmEngine::Cpu(_) => "CPU-LBM (rayon)",
+            LbmEngine::Cpu {
+                gpu_declined: false,
+                ..
+            } => "CPU-LBM (rayon)",
+            LbmEngine::Cpu {
+                gpu_declined: true,
+                ..
+            } => "CPU-LBM (rayon, GPU declined)",
         }
     }
 
     // The GPU variant has no cancellation token, so these calls are no-ops for it.
     pub fn request_cancel(&self) {
-        if let LbmEngine::Cpu(solver) = self {
+        if let LbmEngine::Cpu { solver, .. } = self {
             solver.request_cancel();
         }
     }
 
     pub fn clear_cancel(&self) {
-        if let LbmEngine::Cpu(solver) = self {
+        if let LbmEngine::Cpu { solver, .. } = self {
             solver.clear_cancel();
         }
     }
@@ -127,6 +145,18 @@ mod tests {
             assert!(!tel.diverged);
             assert!(tel.max_speed > 0.0);
         }
+    }
+
+    #[test]
+    fn gpu_decline_is_surfaced_in_backend_label() {
+        // The cylinder case maps to ChannelFlow, which the WGSL kernel always
+        // declines, so prefer_gpu must fall back to CPU with the reason shown.
+        let case = CaseDocument::cylinder_re100();
+        let declined = LbmEngine::from_case(&case, true);
+        assert_eq!(declined.backend_label(), "CPU-LBM (rayon, GPU declined)");
+
+        let cpu_only = LbmEngine::from_case(&case, false);
+        assert_eq!(cpu_only.backend_label(), "CPU-LBM (rayon)");
     }
 
     #[test]

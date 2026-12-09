@@ -5,8 +5,8 @@ use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use vortex_agent::CfdAgent;
 use vortex_ir::{
-    BoundaryKind, CaseDocument, Colormap, FieldKind, FieldSnapshot, GeometryEntity, GeometryKind,
-    Point2, SolverBackend, SolverTelemetry,
+    safe_case_token, BoundaryKind, CaseDocument, Colormap, FieldKind, FieldSnapshot, GeometryEntity,
+    GeometryKind, Point2, SolverBackend, SolverTelemetry,
 };
 use vortex_lbm::LbmEngine;
 use vortex_render::{CameraPreset, OrbitCamera, ViewportRenderer};
@@ -14,25 +14,6 @@ use vortex_render::{CameraPreset, OrbitCamera, ViewportRenderer};
 /// Step budget used only for runtime and disk estimates before a run. The
 /// application runs interactively, so there is no fixed step count.
 const PLANNING_STEPS: u64 = 100_000;
-
-fn safe_case_token(id: &str) -> String {
-    let token: String = id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let trimmed = token.trim_matches('_');
-    if trimmed.is_empty() {
-        "case".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RibbonTab {

@@ -176,3 +176,30 @@ PASS. Phase Rust 1b exit criteria met at the state-machine and parity level.
 ### Verdict
 
 PASS for the three Must rows (GridConfigPanel, gridPresets, gridValidation). Geometry editing is partially closed with add, delete and visibility, while move and resize remain open.
+
+## Phase Rust 4: agent honesty and hardening (2026-12-08)
+
+| Check | Verdict | Evidence |
+|-------|---------|----------|
+| Single case-token implementation | PASS | vortex-ir case.rs:59 owns `safe_case_token`, re-exported at lib.rs:13; state.rs imports it with 3 call sites, agent.rs with 1; no local copy remains |
+| Path traversal still closed | PASS | shared function has tests for `../../etc/passwd`, `..`, `///` and empty input |
+| OpenFOAM command quoting | PASS | runner.rs shell_quote applies to dir, image, host, remote_dir and destination; is_safe_solver_name gates solver_name |
+| Nested quoting correct | PASS | bash -lc and ssh each receive one single-quoted argument built from a second shell_quote layer; tests assert the rendered string |
+| CAD input bounded | PASS | cad_import.rs MAX_INPUT_BYTES guards all four public parsers; binary STL length uses checked_mul and checked_add |
+| Provider labels honest | PASS | provider.rs labels read `(not connected)`; enum doc states no network calls exist; env_var and has_credentials deleted with grep confirming no callers |
+| Drawer no longer claims BYOK | PASS | agent_drawer.rs comment now describes provider status rather than a BYOK selector |
+| GPU fallback reported | PASS | LbmEngine carries gpu_declined; backend_label reports the declined suffix; test covers both paths |
+| Tests and gates green | PASS | workspace suite, 4 long gates, C++ 12/12 |
+
+### Findings
+
+- Low, fixed: `safe_case_token` was duplicated across two crates (HB-027 occurrence 10). Now a single tested implementation in vortex-ir; backlog entry marked closed.
+- Low, fixed: `build_launch_command` produced unquoted shell text. Now quoted and validated, with tests for a metacharacter host and an injected solver name.
+- Low, fixed: the binary STL length expression used unchecked arithmetic that could overflow on a 32-bit target.
+- Low, fixed: three provider labels claimed BYOK while no network call exists, and `has_credentials` implied credential handling that was never wired.
+- Low, fixed: a declined GPU was reported as plain CPU, so a user who asked for GPU never learned it was declined.
+- Information: the status bar will now read `CPU-LBM (rayon, GPU declined)` everywhere until the ignored parity test passes and `gpu_parity_verified()` returns true. That is the intended honest state, not a regression.
+
+### Verdict
+
+PASS. All five deferred hardening items from the plan are closed, and no new defects were introduced.

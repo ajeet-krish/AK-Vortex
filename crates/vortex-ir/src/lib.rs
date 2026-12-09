@@ -10,7 +10,8 @@ pub use cad_import::{
     parse_dxf_str, parse_step_str, parse_stl_bytes, parse_svg_str, ImportedGeometry,
 };
 pub use case::{
-    CaseDocument, Dimension, DomainGrid, FluidParams, InletProfile, SolverBackend, WallTreatment,
+    safe_case_token, CaseDocument, Dimension, DomainGrid, FluidParams, InletProfile, SolverBackend,
+    WallTreatment,
 };
 pub use field::{Colormap, FieldKind, FieldSnapshot, SolverTelemetry};
 pub use geometry::{

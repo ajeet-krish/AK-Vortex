@@ -37,7 +37,8 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 | Rust 1b | App run control (cancel UI, status, system info) | **Completed** |
 | Rust 2 | Read legacy frame, forces and binary viewer artifacts | Deferred, legacy data is debugging only |
 | Rust 3 | Geometry and case setup parity | **Completed** |
-| Rust 4 | Agent honesty and hardening | In Progress |
+| Rust 4 | Agent honesty and hardening | **Completed** |
+| Rust 5 | Beta and cutover (delete cf-desktop) | In Progress |
 
 ### Desktop App Status
 
