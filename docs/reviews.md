@@ -128,3 +128,26 @@ Orchestrator-completed review with delegated verification. Evidence gathered dir
 ### Verdict
 
 PASS for the validation gates. Three physics defects were found and fixed by building the gates; one (mass conservation) remains open and is recorded with measurements rather than closed.
+
+## Phase Rust 1b: run control and status (2026-12-08)
+
+| Check | Verdict | Evidence |
+|-------|---------|----------|
+| Run loop is chunked and interruptible | PASS | crates/vortex-app/src/app.rs start_run detaches a task stepping 50 at a time with a 16 ms timer between chunks |
+| Cancel reaches the solver | PASS | crates/vortex-app/src/state.rs end_run calls LbmEngine::request_cancel, forwarded to CpuLbmSolver's per-timestep flag at crates/vortex-lbm/src/lib.rs:50-60 |
+| No duplicate actions | PASS | TogglePlayback and WorkbenchState::playing removed; grep for playing returns no matches in the workspace |
+| Space key rebound coherently | PASS | crates/vortex-app/src/main.rs binds space to ToggleRun, matching the only run action left |
+| Status reflects real state | PASS | console_dock keys off state.running, not the old decorative flag |
+| Console bounded | PASS | run_chunk drains console_logs back to 500 lines, so a long run cannot grow it without bound |
+| Parity items closed | PASS | run, cancel, status, log, clear and system info rows marked Done in docs/rust-parity.md |
+| Tests pass | PASS | two new vortex-app tests, workspace suite green, four long gates green, C++ 12/12 |
+
+### Findings
+
+- Low, fixed: `WorkbenchState::playing` was write-only dead state and `TogglePlayback` duplicated the new run action. Both removed, and the space key now toggles the run.
+- Low, open: div-based buttons inherit the existing component convention rather than using semantic button elements. Accessibility of the new controls is therefore limited to what the surrounding pattern provides. Noted for a later pass rather than changed in isolation.
+- Information: the GPUI visual layer cannot be exercised headlessly here, so layout of the Run, Cancel, Pause and Clear controls is confirmed by compilation only. The state machine underneath is tested.
+
+### Verdict
+
+PASS. Phase Rust 1b exit criteria met at the state-machine and parity level.

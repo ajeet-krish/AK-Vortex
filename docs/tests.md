@@ -150,3 +150,30 @@ Recommended fix for a later phase: a non-equilibrium extrapolation outlet that p
 ### Note on the residual metric
 
 `SolverTelemetry::residual` is now accumulated every timestep and averaged over only the last 2000 steps of a call, so a single large `step(60_000)` call reports the same end-of-call value as the run chunked into `step(5000)` calls. Before this, one call from a fresh solver always reported exactly 1.0.
+
+## Phase Rust 1b: app run control (2026-12-08)
+
+| Test | Command | Result |
+|------|---------|--------|
+| Run state machine | `cargo test -p vortex-app state::tests::run_control_starts_steps_and_cancels` | PASS, start, step, cancel and the stopped guard all behave |
+| System info | `cargo test -p vortex-app state::tests::system_info_reports_threads_and_backends` | PASS, reports thread count and solver backend |
+| Workspace suite | `cargo test --workspace` | PASS, all suites green |
+| Long gates | `cargo test --release -p vortex-lbm -- --ignored` | PASS, 4 of 4 |
+| C++ reference suite | `./build/LBM_Tests` | PASS, 12/12 |
+
+### What was built
+
+- **Continuous run.** `WorkbenchApp::start_run` spawns a detached GPUI task that steps the solver in bounded 50-step chunks separated by a 16 ms timer, so the interface stays responsive. The loop exits when `run_chunk` reports the run stopped or the entity was released.
+- **Cancel.** `stop_run` flips `running` off and calls `LbmEngine::request_cancel`, which reaches the CPU solver's `Arc<AtomicBool>` checked every timestep. Cancel therefore takes effect within one chunk rather than waiting for a long blocking step.
+- **Controls.** Ribbon gets a Run/Cancel button, the viewport Play control starts and stops the run, and the space key is rebound from the old playback action to `ToggleRun`.
+- **Status.** The status bar indicator now keys off `running` instead of the old decorative `playing` flag, and logs a line every 500 steps. Console logs are capped at 500 lines so a long run cannot grow them without bound.
+- **System info.** `WorkbenchState::system_info` reports `available_parallelism` threads, the solver backend label and the wgpu renderer backend.
+- **Console clear.** Added a Clear control, closing the `clear_solver_log` parity item.
+
+### Removed as dead state
+
+`WorkbenchState::playing` was write-only once the UI moved to `running`: it was declared, initialised and toggled but never read. The redundant `TogglePlayback` action and its handler were removed with it, leaving a single run/pause semantic.
+
+### Not verified here
+
+The GPUI render path itself cannot be exercised headlessly in this environment, so button layout and the visual Running indicator are confirmed by compilation and inspection only. The run state machine, cancellation and system info are covered by the two tests above.

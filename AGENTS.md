@@ -34,7 +34,8 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 | 10 | Divergence detection + Python plot quality + mesh shape GUI | **Completed** |
 | Rust 0 | Rust workspace audit, correctness gate, Tauri feature freeze | **Completed** |
 | Rust 1 | Physics validation gates (Ghia, Armaly, ISO orifice) | **Completed** |
-| Rust 1b | App run control (cancel UI, status, system info) | In Progress |
+| Rust 1b | App run control (cancel UI, status, system info) | **Completed** |
+| Rust 2 | Read legacy frame, forces and binary viewer artifacts | In Progress |
 
 ### Desktop App Status
 

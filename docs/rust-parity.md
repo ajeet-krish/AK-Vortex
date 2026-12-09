@@ -17,13 +17,13 @@ Approved decisions for the Tauri (`cf-desktop/`) to GPUI (`crates/vortex-app`) c
 
 | Tauri command | vortex-app equivalent | Status | Gate |
 |---------------|----------------------|--------|------|
-| run_simulation | `state.rs` LbmEngine run path | Must | macOS beta |
-| cancel_simulation | none (no cancellation yet) | Must | macOS beta |
-| reset_solver | `reset_solver` in state.rs | Must | macOS beta |
-| get_simulation_status | run status in state.rs | Must | macOS beta |
-| get_solver_log | `console_dock` | Must | macOS beta |
-| clear_solver_log | `console_dock` clear | Must | macOS beta |
-| get_system_info | none yet | Must | macOS beta |
+| run_simulation | `state.rs` run_chunk driven by `app.rs` Run control | **Done** | macOS beta |
+| cancel_simulation | `stop_run` plus `LbmEngine` cancel token | **Done** | macOS beta |
+| reset_solver | `reset_solver` in state.rs | **Done** | macOS beta |
+| get_simulation_status | viewport status line and status bar | **Done** | macOS beta |
+| get_solver_log | `console_dock` | **Done** | macOS beta |
+| clear_solver_log | `console_dock` Clear button | **Done** | macOS beta |
+| get_system_info | `WorkbenchState::system_info` | **Done** | macOS beta |
 | read_frame_json | none (no frame readers) | Must | results parity |
 | read_frame_binary | none (magic `0x4C424D31`) | Must | results parity |
 | list_frames | none (no frame readers) | Must | results parity |

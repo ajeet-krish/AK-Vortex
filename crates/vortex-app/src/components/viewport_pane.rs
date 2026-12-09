@@ -231,7 +231,7 @@ pub fn render_viewport_pane(
                     }),
                 )
                 .child(div().w(px(1.0)).h(px(16.0)).bg(rgb(BORDER_HAIRLINE)))
-                // Play / Step control
+                // Run / Pause control
                 .child(
                     div()
                         .id("play-pause-btn")
@@ -239,16 +239,18 @@ pub fn render_viewport_pane(
                         .py(px(3.0))
                         .rounded(px(4.0))
                         .cursor_pointer()
-                        .bg(rgb(if state.playing { ACCENT } else { BG_HOVER }))
+                        .bg(rgb(if state.running { ACCENT } else { BG_HOVER }))
                         .text_size(px(11.0))
                         .font_family(FONT_MONO)
                         .text_color(rgb(INK_PRIMARY))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.playing = !this.state.playing;
-                            this.state.step_playback();
-                            cx.notify();
+                            if this.state.running {
+                                this.stop_run(cx);
+                            } else {
+                                this.start_run(cx);
+                            }
                         }))
-                        .child(if state.playing { "Pause" } else { "Step" }),
+                        .child(if state.running { "Pause" } else { "Run" }),
                 ),
         )
 }

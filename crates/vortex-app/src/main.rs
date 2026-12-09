@@ -7,7 +7,7 @@ use gpui::{px, size, App, AppContext, Application, Bounds, KeyBinding, WindowBou
 
 use crate::app::{
     CameraFit, CameraFront, CameraIso, CameraTop, ToggleAgentDrawer, ToggleCommandPalette,
-    TogglePlayback, WorkbenchApp,
+    ToggleRun, WorkbenchApp,
 };
 
 fn main() {
@@ -17,7 +17,7 @@ fn main() {
             KeyBinding::new("ctrl-k", ToggleCommandPalette, None),
             KeyBinding::new("cmd-j", ToggleAgentDrawer, None),
             KeyBinding::new("ctrl-j", ToggleAgentDrawer, None),
-            KeyBinding::new("space", TogglePlayback, None),
+            KeyBinding::new("space", ToggleRun, None),
             KeyBinding::new("1", CameraFront, None),
             KeyBinding::new("2", CameraTop, None),
             KeyBinding::new("3", CameraIso, None),

@@ -82,7 +82,7 @@ pub struct WorkbenchState {
     pub agent_drawer_open: bool,
     pub console_open: bool,
     pub command_palette_open: bool,
-    pub playing: bool,
+    pub running: bool,
     pub frame_step: u64,
     pub phase: f32,
     pub camera: OrbitCamera,
@@ -122,7 +122,7 @@ impl WorkbenchState {
             agent_drawer_open: true,
             console_open: false,
             command_palette_open: false,
-            playing: false,
+            running: false,
             frame_step: telemetry.step,
             phase: 0.4,
             camera: OrbitCamera::default(),
@@ -543,6 +543,78 @@ impl WorkbenchState {
         self.refresh_viewport();
     }
 
+    pub fn begin_run(&mut self) {
+        if self.running {
+            return;
+        }
+        self.lbm.clear_cancel();
+        self.running = true;
+        self.console_logs.push(format!(
+            "[run] started at step {} on {}",
+            self.frame_step,
+            self.lbm.backend_label()
+        ));
+    }
+
+    pub fn end_run(&mut self, reason: &str) {
+        if !self.running {
+            return;
+        }
+        self.running = false;
+        self.lbm.request_cancel();
+        self.console_logs
+            .push(format!("[run] {} at step {}", reason, self.frame_step));
+    }
+
+    /// Advance the simulation by a bounded chunk so the interface stays
+    /// responsive, and report whether the run should continue.
+    pub fn run_chunk(&mut self, n_steps: u32) -> bool {
+        if !self.running {
+            return false;
+        }
+        let tel = self.lbm.step(n_steps);
+        self.frame_step = tel.step;
+        self.residual_history.push(tel.residual);
+        if self.residual_history.len() > 256 {
+            self.residual_history.remove(0);
+        }
+        let diverged = tel.diverged;
+        self.telemetry = tel;
+        if diverged {
+            self.running = false;
+            self.console_logs.push(format!(
+                "[run] diverged at step {} (max |V|={:.4})",
+                self.frame_step, self.telemetry.max_speed
+            ));
+        } else if self.frame_step % 500 < u64::from(n_steps) {
+            self.console_logs.push(format!(
+                "[run] step {} | max |V|={:.4} | Cd={:.3} | res={:.2e}",
+                self.frame_step,
+                self.telemetry.max_speed,
+                self.telemetry.cd,
+                self.telemetry.residual
+            ));
+        }
+        if self.console_logs.len() > 500 {
+            let drain = self.console_logs.len() - 500;
+            self.console_logs.drain(0..drain);
+        }
+        self.refresh_viewport();
+        self.running
+    }
+
+    pub fn system_info(&self) -> String {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        format!(
+            "{} threads | {} | {}",
+            threads,
+            self.lbm.backend_label(),
+            self.renderer.backend_name()
+        )
+    }
+
     pub fn refresh_viewport(&mut self) {
         let frame = if let Some(ref snap) = self.last_snapshot {
             let (frame, min_v, max_v) = self.renderer.render_snapshot(
@@ -573,5 +645,42 @@ impl WorkbenchState {
             let render_img = RenderImage::new(smallvec![Frame::new(rgba_img)]);
             self.rendered_image = Some(Arc::new(render_img));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_control_starts_steps_and_cancels() {
+        let mut state = WorkbenchState::new();
+        assert!(!state.running, "a fresh state must not be running");
+
+        // A chunk requested while stopped must decline without advancing.
+        let before = state.frame_step;
+        assert!(!state.run_chunk(10));
+        assert_eq!(state.frame_step, before, "a stopped run must not step");
+
+        state.begin_run();
+        assert!(state.running, "begin_run must start the run");
+        assert!(state.run_chunk(10), "an active run must ask to continue");
+        assert!(state.frame_step > before, "an active run must advance the step");
+
+        // Cancelling stops the run and blocks any further stepping.
+        state.end_run("cancelled by user");
+        assert!(!state.running, "end_run must stop the run");
+        let after_cancel = state.frame_step;
+        assert!(!state.run_chunk(10));
+        assert_eq!(state.frame_step, after_cancel, "a cancelled run must not step");
+    }
+
+    #[test]
+    fn system_info_reports_threads_and_backends() {
+        let state = WorkbenchState::new();
+        let info = state.system_info();
+        assert!(info.contains("threads"), "system info must report thread count: {info}");
+        assert!(info.contains("LBM"), "system info must report the solver backend: {info}");
+        assert!(!state.lbm.backend_label().is_empty());
     }
 }

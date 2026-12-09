@@ -45,6 +45,19 @@ impl LbmEngine {
             LbmEngine::Cpu(_) => "CPU-LBM (rayon)",
         }
     }
+
+    // The GPU variant has no cancellation token, so these calls are no-ops for it.
+    pub fn request_cancel(&self) {
+        if let LbmEngine::Cpu(solver) = self {
+            solver.request_cancel();
+        }
+    }
+
+    pub fn clear_cancel(&self) {
+        if let LbmEngine::Cpu(solver) = self {
+            solver.clear_cancel();
+        }
+    }
 }
 
 #[cfg(test)]

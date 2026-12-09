@@ -66,11 +66,11 @@ pub fn render_console_dock(
                                         .w(px(7.0))
                                         .h(px(7.0))
                                         .rounded(px(9999.0))
-                                        .bg(rgb(if state.playing { WARNING } else { SUCCESS })),
+                                        .bg(rgb(if state.running { WARNING } else { SUCCESS })),
                                 )
-                                .child(if state.playing { "Playing" } else { "Ready" }),
+                                .child(if state.running { "Running" } else { "Ready" }),
                         )
-                        .child(format!("LBM: {}", state.lbm.backend_label()))
+                        .child(state.system_info())
                         .child(format!("Step: {}", state.telemetry.step))
                         .child(format!("Res: {:.2e}", state.telemetry.residual))
                         .child(format!("Grid: {}x{}", case.grid.nx, case.grid.ny))
@@ -78,22 +78,43 @@ pub fn render_console_dock(
                 )
                 .child(
                     div()
-                        .id("console-toggle-btn")
-                        .px(px(8.0))
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .text_color(rgb(INK_MUTED))
-                        .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(INK_PRIMARY)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.state.console_open = !this.state.console_open;
-                            cx.notify();
-                        }))
-                        .child(if state.console_open {
-                            "Hide Console"
-                        } else {
-                            "Console"
-                        }),
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .id("console-clear-btn")
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .text_color(rgb(INK_MUTED))
+                                .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(INK_PRIMARY)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.console_logs.clear();
+                                    cx.notify();
+                                }))
+                                .child("Clear"),
+                        )
+                        .child(
+                            div()
+                                .id("console-toggle-btn")
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .text_color(rgb(INK_MUTED))
+                                .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(INK_PRIMARY)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.console_open = !this.state.console_open;
+                                    cx.notify();
+                                }))
+                                .child(if state.console_open {
+                                    "Hide Console"
+                                } else {
+                                    "Console"
+                                }),
+                        ),
                 ),
         )
 }

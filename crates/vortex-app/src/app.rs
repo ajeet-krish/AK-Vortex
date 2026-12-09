@@ -1,3 +1,4 @@
+use std::time::Duration;
 use gpui::{
     actions, div, prelude::*, px, rgb, Context, FocusHandle, Focusable, IntoElement, Window,
 };
@@ -14,7 +15,7 @@ actions!(
     [
         ToggleCommandPalette,
         ToggleAgentDrawer,
-        TogglePlayback,
+        ToggleRun,
         CameraFront,
         CameraTop,
         CameraIso,
@@ -55,14 +56,42 @@ impl WorkbenchApp {
         cx.notify();
     }
 
-    fn on_toggle_playback(
+    fn on_toggle_run(
         &mut self,
-        _: &TogglePlayback,
+        _: &ToggleRun,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.playing = !self.state.playing;
-        self.state.step_playback();
+        if self.state.running {
+            self.stop_run(cx);
+        } else {
+            self.start_run(cx);
+        }
+    }
+
+    /// Begin a continuous run, stepping the solver in bounded chunks on a timer
+    /// so the interface stays responsive, and stopping on cancel or divergence.
+    pub fn start_run(&mut self, cx: &mut Context<Self>) {
+        if self.state.running {
+            return;
+        }
+        self.state.begin_run();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let keep_going = this.update(cx, |this, _| this.state.run_chunk(50));
+                match keep_going {
+                    Ok(true) => {}
+                    Ok(false) | Err(_) => break,
+                }
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+            }
+        })
+        .detach();
+    }
+
+    pub fn stop_run(&mut self, cx: &mut Context<Self>) {
+        self.state.end_run("cancelled by user");
         cx.notify();
     }
 
@@ -104,7 +133,7 @@ impl Render for WorkbenchApp {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_toggle_command_palette))
             .on_action(cx.listener(Self::on_toggle_agent_drawer))
-            .on_action(cx.listener(Self::on_toggle_playback))
+            .on_action(cx.listener(Self::on_toggle_run))
             .on_action(cx.listener(Self::on_camera_front))
             .on_action(cx.listener(Self::on_camera_top))
             .on_action(cx.listener(Self::on_camera_iso))

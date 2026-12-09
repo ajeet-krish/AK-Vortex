@@ -227,7 +227,18 @@ pub fn render_ribbon(state: &WorkbenchState, cx: &mut Context<WorkbenchApp>) -> 
                             })))
                         })
                         .when(state.active_ribbon_tab == RibbonTab::Solve, |el| {
-                            el.child(ribbon_action_btn("solve-200", "Step +200", cx.listener(|this, _, _, cx| {
+                            el.child(ribbon_action_btn(
+                                "solve-run",
+                                if state.running { "Cancel" } else { "Run" },
+                                cx.listener(|this, _, _, cx| {
+                                    if this.state.running {
+                                        this.stop_run(cx);
+                                    } else {
+                                        this.start_run(cx);
+                                    }
+                                }),
+                            ))
+                            .child(ribbon_action_btn("solve-200", "Step +200", cx.listener(|this, _, _, cx| {
                                 for _ in 0..4 {
                                     this.state.step_playback();
                                 }
