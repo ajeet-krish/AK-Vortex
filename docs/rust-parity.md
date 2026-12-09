@@ -24,12 +24,12 @@ Approved decisions for the Tauri (`cf-desktop/`) to GPUI (`crates/vortex-app`) c
 | get_solver_log | `console_dock` | **Done** | macOS beta |
 | clear_solver_log | `console_dock` Clear button | **Done** | macOS beta |
 | get_system_info | `WorkbenchState::system_info` | **Done** | macOS beta |
-| read_frame_json | none (no frame readers) | Must | results parity |
-| read_frame_binary | none (magic `0x4C424D31`) | Must | results parity |
-| list_frames | none (no frame readers) | Must | results parity |
+| read_frame_json | none | Deferred | legacy data, debugging only |
+| read_frame_binary | none | Deferred | legacy data, debugging only |
+| list_frames | none | Deferred | legacy data, debugging only |
 | export_vtk | `export_vtk` in state.rs | Must | results parity |
-| get_simulation_plots | none (no plot reader) | Must | results parity |
-| read_plot_image | none (no plot reader) | Must | results parity |
+| get_simulation_plots | none | Deferred | legacy data, debugging only |
+| read_plot_image | none | Deferred | legacy data, debugging only |
 | run_geometry_simulation | geometry run path (C-grid/O-grid carve-out) | Must | macOS beta |
 | run_compressible_simulation | none | Deferred | explicit decision |
 | run_sweep | none | Deferred | explicit decision |
@@ -54,7 +54,7 @@ Frontend surface verified in `cf-desktop/src/` mapped to `crates/vortex-app/src/
 | ReportPlots.tsx | none | Deferred | report polish carve-out |
 | LogTerminal.tsx | `console_dock` | Must | log view parity |
 | renderer/ (WebGL passes, FrameCache, FrameWorker) | `ViewportRenderer` | Must | FrameCache/FrameWorker not ported |
-| utils/binaryFrame.ts (magic `0x4C424D31`) | none | Must | binary frame reader required |
+| utils/binaryFrame.ts (magic `0x4C424D31`) | none | Deferred | legacy data, debugging only |
 | utils/naca.ts | `vortex_ir::generate_naca4_points` | Should | NACA input generation |
 | config/gridPresets.ts | none | Must | presets feed grid config |
 | config/gridValidation.ts | none | Must | validation before runs |
@@ -68,13 +68,18 @@ Explicit carve-outs, not oversights:
 - Compressible runs (`run_compressible_simulation`)
 - Report-plot polish (ReportPlots)
 - Live BYOK LLM calls (agent drawer runs local only for now)
+- Legacy artifact readers (`read_frame_json`, `read_frame_binary`, `list_frames`,
+  `get_simulation_plots`, `read_plot_image`, and the `0x4C424D31` binary format).
+  The previous solver and its output are treated as legacy: old data is kept for
+  debugging only and is never used for analysis, so no reader is built for it.
+  This removes the results-parity rows from the deletion gate.
 
 ## Deletion Checklist
 
 All items gated before `cf-desktop/` removal:
 
 - [ ] Every Must row in Command Parity verified working in vortex-app on macOS
-- [ ] Every Must row in Workflow Parity verified; `output/` artifacts read-only with no data loss
+- [ ] Every Must row in Workflow Parity verified
 - [ ] README, AGENTS.md, and docs repointed from `cf-desktop/` to `crates/vortex-app`
 - [ ] 2 to 4 week beta elapsed with no regressions reported
 - [ ] Standalone C++ executables (`LBM_Cavity`, `LBM_Step`, `LBM_OrificePlate`) still build
