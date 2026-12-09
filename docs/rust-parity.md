@@ -80,9 +80,18 @@ All items gated before `cf-desktop/` removal:
 
 - [ ] Every Must row in Command Parity verified working in vortex-app on macOS
 - [ ] Every Must row in Workflow Parity verified
-- [ ] README, AGENTS.md, and docs repointed from `cf-desktop/` to `crates/vortex-app`
-- [ ] 2 to 4 week beta elapsed with no regressions reported
+- [x] README, AGENTS.md, and docs repointed from `cf-desktop/` to `crates/vortex-app`
+- [ ] Beta window elapsed with no regressions reported. Beta started 2026-12-08, earliest deletion 2026-12-22, latest 2026-12-29
 - [ ] Standalone C++ executables (`LBM_Cavity`, `LBM_Step`, `LBM_OrificePlate`) still build
-- [ ] `cargo workspace` build and tests green
-- [ ] CMake build green (solver + Google Test suite)
+- [x] `cargo workspace` build and tests green
+- [x] CMake build green (solver + Google Test suite)
 - [ ] `cf-desktop/` deleted and the `.gitignore`/workspace exclude entry removed in one commit
+
+### Verification status
+
+The Must rows that exist as code (`export_vtk`, `run_geometry_simulation`, `FlowCanvas`,
+`StaticPlots`, `LogTerminal`) have been verified by compilation, by unit tests where a
+seam exists, and by inspection of the call path. GPUI cannot be exercised headlessly in
+this environment, so no one has clicked them in a running application. The first two
+checklist items stay unchecked until `cargo run -p vortex-app` is run manually and each
+control is confirmed. Do not mark them on inspection alone.

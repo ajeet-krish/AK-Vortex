@@ -42,7 +42,11 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 
 ### Desktop App Status
 
-The Tauri desktop application is the primary access point for the solver. Three standalone executables remain as reference/testing cases:
+The pure-Rust GPUI application at `crates/vortex-app` is the current desktop application. Run it from the repository root with `cargo run -p vortex-app`. It is the only application that receives new features.
+
+The earlier Tauri application at `cf-desktop/` is feature-frozen during a beta window and will be deleted. It receives crash, security and build fixes only. Its data formats are treated as legacy: old output is kept for debugging and is never used for analysis, so no reader for it is built into the Rust application.
+
+Three standalone C++ executables remain as reference validation cases:
 
 | Executable | Case | Purpose |
 |-----------|------|---------|
@@ -50,7 +54,7 @@ The Tauri desktop application is the primary access point for the solver. Three 
 | `LBM_Step` | Backward-facing step | Reference case, Armaly validation |
 | `LBM_OrificePlate` | Orifice plate | ISO 5167 loss coefficient |
 
-All other cases (cylinder, flat plate, urban canyon, etc.) are accessible through the desktop app's **custom geometry editor** with support for Cartesian, C-grid, and O-grid mesh topologies.
+All other cases (cylinder, flat plate, urban canyon, etc.) are built through the Rust application's geometry editor, which supports circles, rectangles, polygons and NACA airfoils on a Cartesian topology. C-grid and O-grid topologies are a known carve-out.
 
 ### Phase 7: Website Reorganization + Obstacle Visualization + Urban City Grid
 

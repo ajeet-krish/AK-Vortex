@@ -1,10 +1,10 @@
-# AK-Vortex: High-Performance C++ Lattice Boltzmann CFD Solver
+# AK-Vortex: High-Performance Lattice Boltzmann CFD Solver
 
 [![CI](https://github.com/ajeet-krish/AK-Vortex/actions/workflows/ci.yml/badge.svg)](https://github.com/ajeet-krish/AK-Vortex/actions)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg?logo=cplusplus&logoColor=white)](https://en.cppreference.com/w/cpp/20)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-AK-Vortex is a custom 2D CFD solver using the Lattice Boltzmann Method, packaged into a desktop application with a geometry editor, real-time flow visualization, and parameter study tools. Built with Rust and C++.
+AK-Vortex is a custom 2D CFD solver using the Lattice Boltzmann Method, packaged as a Rust workspace with a GPUI desktop application that provides a geometry editor, real-time flow visualization, and parameter study tools. Built with Rust and C++.
 
 ---
 
@@ -32,7 +32,7 @@ Draw circles, rectangles, and polygons directly on the canvas. Design a 4-digit 
 
 ### Simulation Control
 
-Configure grid resolution with preset quality levels (Draft through Ultra) or enter custom dimensions. Set Reynolds number, inflow velocity, and simulation length. Press Run and watch the solver execute the LBM timestep loop via FFI at full native speed.
+Configure grid resolution with preset quality levels (Draft through Ultra) or enter custom dimensions. Set Reynolds number, inflow velocity, and simulation length. Press Run and watch the solver execute the LBM timestep loop at full native speed.
 
 | Grid Parameters | Physics Parameters |
 |----------------|-------------------|
@@ -55,7 +55,7 @@ Render velocity magnitude, pressure, or vorticity fields in real time. Toggle st
 - **Body-Fitted Grids**: C-grid (airfoils) and O-grid (cylinders) with coordinate transformations
 - **Compressible Flow (HDDF)**: Hybrid double distribution function with ideal gas EOS (in development)
 - **Divergence Detection**: Catches NaN/Inf early and reports clear errors instead of silent zero output
-- **Desktop Application**: Native cross-platform app with geometry editor and simulation control
+- **Desktop Application**: `crates/vortex-app`, a native GPUI app with geometry editor and simulation control
 - **Production Quality**: 44 unit tests, GitHub Actions CI on Ubuntu + macOS
 
 ---
@@ -63,27 +63,27 @@ Render velocity magnitude, pressure, or vorticity fields in real time. Toggle st
 ## Architecture
 
 ```
-                     +-----------------+
-                     |   React UI      |
-                     | (TypeScript)    |
-                     +--------+--------+
+                     +-------------------+
+                     | crates/vortex-app |
+                     | GPUI desktop app  |
+                     +--------+----------+
                               |
-                        Tauri IPC (JSON)
+                        Cargo deps
                               |
-                     +--------+--------+
-                     |   Rust Backend   |
-                     | (Tauri Commands) |
-                     +--------+--------+
+                     +--------+----------------------------------+
+                     | vortex-ir   vortex-lbm   vortex-openfoam   |
+                     | vortex-pinn   vortex-agent   vortex-render |
+                     +--------+----------------------------------+
                               |
-                         FFI (dylib)
+                         validated against
                               |
-                     +--------+--------+
-                     |  C++ Solver     |
-                     | (OpenMP, MRT)   |
-                     +-----------------+
+                     +--------+----------+
+                     | C++ solver (src/) |
+                     | validation oracle |
+                     +-------------------+
 ```
 
-The C++ solver runs as a shared library (`liblbm_solver_shared.dylib`) linked via FFI. The Rust/Tauri backend manages IPC, filesystem, and solver orchestration. The React frontend renders all UI with Canvas-based flow visualization.
+The desktop application is a Cargo workspace with seven crates under `crates/`: `vortex-ir` provides the solver-agnostic case and geometry IR, `vortex-lbm` is the CPU and GPU LBM solver, `vortex-openfoam` handles case generation and VTK export, `vortex-pinn` runs surrogate inference, `vortex-agent` is the local tool planner, `vortex-render` is the wgpu viewport, and `vortex-app` is the GPUI desktop application itself. The C++ solver in `src/` remains the validation oracle and still builds with CMake.
 
 ### C++ Solver Core
 
@@ -100,7 +100,7 @@ src/
   scalar_transport.hpp   Passive scalar transport
   eos.hpp                Ideal gas equation of state (compressible LBM)
   compressible.hpp       HDDF: compressible equilibrium, energy, MRT+SRT collision
-  solver_c_api.cpp/h     FFI layer for Tauri integration
+  solver_c_api.cpp/h     FFI layer for the legacy desktop path
   cavity.cpp             Reference case: lid-driven cavity
   step.cpp               Reference case: backward-facing step
   orifice_plate.cpp      Orifice plate (1p1h, 1p3h, 2p, 3p configs)
@@ -152,7 +152,7 @@ A mesh-free Physics-Informed Neural Network that learns flow fields from the gov
 ## Tech Stack
 
 - **Solver**: C++20, OpenMP, Google Test
-- **Desktop**: Tauri 2 (Rust), React 18 (TypeScript), Vite
+- **Desktop**: Rust 2021 workspace, GPUI (Zed's UI framework), wgpu for GPU compute and rendering, rayon for CPU parallelism
 - **Build**: CMake + FetchContent
 - **CI**: GitHub Actions (Ubuntu + macOS)
 - **Post-processing**: Python (matplotlib, numpy)
@@ -161,29 +161,22 @@ A mesh-free Physics-Informed Neural Network that learns flow fields from the gov
 
 ## Quick Start
 
-### Full Rebuild and Launch (one command)
+### Build and Run the Desktop Application
 
 ```bash
-cd /Users/ajeet/Projects/AK-Vortex
+# Build and test the Rust workspace
+cargo build --workspace
+cargo test --workspace
 
-# 1. Build C++ solver shared library
-cmake --build build --target lbm_solver_shared -j$(sysctl -n hw.ncpu)
-
-# 2. Build frontend
-cd cf-desktop && npm run build
-
-# 3. Launch desktop app
-cd src-tauri && cargo tauri dev
+# Run the desktop application
+cargo run -p vortex-app
 ```
 
-Or use the combined launcher:
+### Legacy application
 
-```bash
-cd /Users/ajeet/Projects/AK-Vortex/cf-desktop
-./launch.sh
-```
+The earlier Tauri desktop application under `cf-desktop/` is frozen during a transition period and will be removed. It receives bug fixes only. New work targets `crates/vortex-app`.
 
-### Build and Test
+### Build and Test the C++ Solver
 
 ```bash
 # Clone and build everything
