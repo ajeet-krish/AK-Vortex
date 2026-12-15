@@ -1,0 +1,259 @@
+struct Params3D {
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    mode: u32,            // 0 = LidCavity, 1 = ExternalFlow
+    u_inflow: f32,
+    tau: f32,
+    use_les: u32,         // 0 = off, 1 = on
+    cs_smagorinsky: f32,
+    free_slip_sides: u32, // 0 = no-slip, 1 = free-slip
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params3D;
+@group(0) @binding(1) var<storage, read> f_in: array<f32>;
+@group(0) @binding(2) var<storage, read_write> f_out: array<f32>;
+@group(0) @binding(3) var<storage, read> solid: array<u32>;
+@group(0) @binding(4) var<storage, read_write> macro_out: array<vec4<f32>>;
+
+fn cx3(i: u32) -> i32 {
+    switch i {
+        case 1u, 7u, 9u, 11u, 13u: { return 1; }
+        case 2u, 8u, 10u, 12u, 14u: { return -1; }
+        default: { return 0; }
+    }
+}
+
+fn cy3(i: u32) -> i32 {
+    switch i {
+        case 3u, 7u, 10u, 15u, 17u: { return 1; }
+        case 4u, 8u, 9u, 16u, 18u: { return -1; }
+        default: { return 0; }
+    }
+}
+
+fn cz3(i: u32) -> i32 {
+    switch i {
+        case 5u, 11u, 14u, 15u, 18u: { return 1; }
+        case 6u, 12u, 13u, 16u, 17u: { return -1; }
+        default: { return 0; }
+    }
+}
+
+fn opp3(i: u32) -> u32 {
+    switch i {
+        case 1u: { return 2u; }
+        case 2u: { return 1u; }
+        case 3u: { return 4u; }
+        case 4u: { return 3u; }
+        case 5u: { return 6u; }
+        case 6u: { return 5u; }
+        case 7u: { return 8u; }
+        case 8u: { return 7u; }
+        case 9u: { return 10u; }
+        case 10u: { return 9u; }
+        case 11u: { return 12u; }
+        case 12u: { return 11u; }
+        case 13u: { return 14u; }
+        case 14u: { return 13u; }
+        case 15u: { return 16u; }
+        case 16u: { return 15u; }
+        case 17u: { return 18u; }
+        case 18u: { return 17u; }
+        default: { return 0u; }
+    }
+}
+
+fn reflect_y3(i: u32) -> u32 {
+    switch i {
+        case 3u: { return 4u; }
+        case 4u: { return 3u; }
+        case 7u: { return 9u; }
+        case 8u: { return 10u; }
+        case 9u: { return 7u; }
+        case 10u: { return 8u; }
+        case 15u: { return 18u; }
+        case 16u: { return 17u; }
+        case 17u: { return 16u; }
+        case 18u: { return 15u; }
+        default: { return i; }
+    }
+}
+
+fn reflect_z3(i: u32) -> u32 {
+    switch i {
+        case 5u: { return 6u; }
+        case 6u: { return 5u; }
+        case 11u: { return 13u; }
+        case 12u: { return 14u; }
+        case 13u: { return 11u; }
+        case 14u: { return 12u; }
+        case 15u: { return 17u; }
+        case 16u: { return 18u; }
+        case 17u: { return 15u; }
+        case 18u: { return 16u; }
+        default: { return i; }
+    }
+}
+
+fn weight3(i: u32) -> f32 {
+    if i == 0u {
+        return 1.0 / 3.0;
+    } else if i <= 6u {
+        return 1.0 / 18.0;
+    } else {
+        return 1.0 / 36.0;
+    }
+}
+
+fn feq3(i: u32, rho: f32, ux: f32, uy: f32, uz: f32) -> f32 {
+    let cx = f32(cx3(i));
+    let cy = f32(cy3(i));
+    let cz = f32(cz3(i));
+    let cu = cx * ux + cy * uy + cz * uz;
+    let uu = ux * ux + uy * uy + uz * uz;
+    return weight3(i) * rho * (1.0 + 3.0 * cu + 4.5 * cu * cu - 1.5 * uu);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let x = gid.x;
+    let y = gid.y;
+    let z = gid.z;
+    if x >= params.nx || y >= params.ny || z >= params.nz {
+        return;
+    }
+
+    let n_cells = params.nx * params.ny * params.nz;
+    let idx = (z * params.ny + y) * params.nx + x;
+
+    if solid[idx] != 0u {
+        macro_out[idx] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        for (var i = 0u; i < 19u; i = i + 1u) {
+            f_out[i * n_cells + idx] = f_in[i * n_cells + idx];
+        }
+        return;
+    }
+
+    var pop: array<f32, 19>;
+    for (var i = 0u; i < 19u; i = i + 1u) {
+        let sx = i32(x) - cx3(i);
+        let sy = i32(y) - cy3(i);
+        let sz = i32(z) - cz3(i);
+
+        if params.mode == 0u {
+            if sy >= i32(params.ny) {
+                pop[i] = f_in[opp3(i) * n_cells + idx]
+                    + 6.0 * weight3(i) * f32(cx3(i)) * params.u_inflow;
+            } else if sx < 0 || sx >= i32(params.nx) || sy < 0 || sz < 0 || sz >= i32(params.nz) {
+                pop[i] = f_in[opp3(i) * n_cells + idx];
+            } else {
+                let sidx = (u32(sz) * params.ny + u32(sy)) * params.nx + u32(sx);
+                if solid[sidx] != 0u {
+                    pop[i] = f_in[opp3(i) * n_cells + idx];
+                } else {
+                    pop[i] = f_in[i * n_cells + sidx];
+                }
+            }
+        } else {
+            if sx < 0 {
+                pop[i] = feq3(i, 1.0, params.u_inflow, 0.0, 0.0);
+            } else if sx >= i32(params.nx) {
+                let ex_idx = (z * params.ny + y) * params.nx + (params.nx - 2u);
+                pop[i] = f_in[i * n_cells + ex_idx];
+            } else if sy < 0 || sy >= i32(params.ny) {
+                if params.free_slip_sides != 0u {
+                    pop[i] = f_in[reflect_y3(i) * n_cells + idx];
+                } else {
+                    pop[i] = f_in[opp3(i) * n_cells + idx];
+                }
+            } else if sz < 0 || sz >= i32(params.nz) {
+                if params.free_slip_sides != 0u {
+                    pop[i] = f_in[reflect_z3(i) * n_cells + idx];
+                } else {
+                    pop[i] = f_in[opp3(i) * n_cells + idx];
+                }
+            } else {
+                let sidx = (u32(sz) * params.ny + u32(sy)) * params.nx + u32(sx);
+                if solid[sidx] != 0u {
+                    pop[i] = f_in[opp3(i) * n_cells + idx];
+                } else {
+                    pop[i] = f_in[i * n_cells + sidx];
+                }
+            }
+        }
+    }
+
+    var r = 0.0;
+    var ux = 0.0;
+    var uy = 0.0;
+    var uz = 0.0;
+    for (var i = 0u; i < 19u; i = i + 1u) {
+        r = r + pop[i];
+        ux = ux + pop[i] * f32(cx3(i));
+        uy = uy + pop[i] * f32(cy3(i));
+        uz = uz + pop[i] * f32(cz3(i));
+    }
+    let inv_r = select(1.0, 1.0 / r, r > 1e-6);
+    ux = ux * inv_r;
+    uy = uy * inv_r;
+    uz = uz * inv_r;
+    macro_out[idx] = vec4<f32>(ux, uy, uz, r);
+
+    var pxx = 0.0;
+    var pyy = 0.0;
+    var pzz = 0.0;
+    var pxy = 0.0;
+    var pxz = 0.0;
+    var pyz = 0.0;
+    var eq_arr: array<f32, 19>;
+
+    for (var i = 0u; i < 19u; i = i + 1u) {
+        let fe = feq3(i, r, ux, uy, uz);
+        eq_arr[i] = fe;
+        let fneq = pop[i] - fe;
+        let cx = f32(cx3(i));
+        let cy = f32(cy3(i));
+        let cz = f32(cz3(i));
+        pxx = pxx + fneq * cx * cx;
+        pyy = pyy + fneq * cy * cy;
+        pzz = pzz + fneq * cz * cz;
+        pxy = pxy + fneq * cx * cy;
+        pxz = pxz + fneq * cx * cz;
+        pyz = pyz + fneq * cy * cz;
+    }
+
+    var tau_eff = params.tau;
+    if params.use_les != 0u {
+        let pi_norm = sqrt(
+            pxx * pxx + pyy * pyy + pzz * pzz + 2.0 * (pxy * pxy + pxz * pxz + pyz * pyz)
+        );
+        let cs = params.cs_smagorinsky;
+        tau_eff = 0.5 * (
+            params.tau + sqrt(
+                params.tau * params.tau
+                    + 18.0 * 1.41421356 * cs * cs * pi_norm / max(r, 1e-6)
+            )
+        );
+    }
+    let omega = clamp(1.0 / tau_eff, 0.05, 1.98);
+    let one_minus_omega = 1.0 - omega;
+
+    for (var i = 0u; i < 19u; i = i + 1u) {
+        let cx = f32(cx3(i));
+        let cy = f32(cy3(i));
+        let cz = f32(cz3(i));
+        let f1 = 4.5 * weight3(i) * (
+            (cx * cx - 1.0 / 3.0) * pxx
+                + (cy * cy - 1.0 / 3.0) * pyy
+                + (cz * cz - 1.0 / 3.0) * pzz
+                + 2.0 * cx * cy * pxy
+                + 2.0 * cx * cz * pxz
+                + 2.0 * cy * cz * pyz
+        );
+        f_out[i * n_cells + idx] = eq_arr[i] + one_minus_omega * f1;
+    }
+}

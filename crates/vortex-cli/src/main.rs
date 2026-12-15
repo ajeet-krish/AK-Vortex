@@ -6,8 +6,12 @@ use std::process;
 use std::time::Instant;
 
 use serde::Serialize;
-use vortex_ir::{safe_case_token, CaseDocument, FieldSnapshot, SolverTelemetry};
-use vortex_lbm::{CpuLbmSolver, LbmConfig, LbmEngine};
+use vortex_ir::{
+    safe_case_token, CaseDocument, Dimension, FieldSnapshot, FieldSnapshot3D, SolverTelemetry,
+};
+use vortex_lbm::{
+    CpuLbmSolver, CpuLbmSolver3D, LbmConfig, LbmConfig3D, LbmEngine, LbmEngine3D,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -59,7 +63,9 @@ PRESETS (for init-case):
   cylinder  2D circular cylinder (Re=100)
   step      2D backward-facing step (Re=100)
   orifice   2D orifice plate 1p1h (Re=100)
-  nozzle    2D supersonic nozzle preset"
+  nozzle    2D supersonic nozzle preset
+  cavity3d  3D lid-driven cubic cavity (32x32x32, Re=100)
+  sphere3d  3D sphere external flow (64x32x32, Re=100)"
     );
 }
 
@@ -155,8 +161,10 @@ fn preset_case(name: &str) -> Result<CaseDocument, String> {
         "step" => Ok(CaseDocument::step_re100()),
         "orifice" => Ok(CaseDocument::orifice_1p1h()),
         "nozzle" => Ok(CaseDocument::supersonic_nozzle()),
+        "cavity3d" => Ok(CaseDocument::cavity_3d_re100()),
+        "sphere3d" => Ok(CaseDocument::sphere_3d_re100()),
         other => Err(format!(
-            "unknown preset '{other}' (expected: cavity, cylinder, step, orifice, nozzle)"
+            "unknown preset '{other}' (expected: cavity, cylinder, step, orifice, nozzle, cavity3d, sphere3d)"
         )),
     }
 }
@@ -186,6 +194,43 @@ fn format_vtk_structured_points(snap: &FieldSnapshot) -> String {
     write_vtk_scalar(&mut out, "speed", &snap.speed, n_points);
     write_vtk_scalar(&mut out, "pressure", &snap.pressure, n_points);
     write_vtk_scalar(&mut out, "vorticity", &snap.vorticity, n_points);
+
+    let _ = writeln!(out, "SCALARS solid int 1");
+    let _ = writeln!(out, "LOOKUP_TABLE default");
+    for i in 0..n_points {
+        let s = snap.solid.get(i).copied().unwrap_or(0);
+        let _ = writeln!(out, "{s}");
+    }
+
+    out
+}
+
+fn format_vtk_structured_points_3d(snap: &FieldSnapshot3D) -> String {
+    let nx = snap.nx;
+    let ny = snap.ny;
+    let nz = snap.nz;
+    let n_points = (nx as usize) * (ny as usize) * (nz as usize);
+    let mut out = String::with_capacity(n_points * 48);
+
+    let _ = writeln!(out, "# vtk DataFile Version 3.0");
+    let _ = writeln!(out, "AK-Vortex FieldSnapshot3D step {}", snap.step);
+    let _ = writeln!(out, "ASCII");
+    let _ = writeln!(out, "DATASET STRUCTURED_POINTS");
+    let _ = writeln!(out, "DIMENSIONS {nx} {ny} {nz}");
+    let _ = writeln!(out, "ORIGIN 0 0 0");
+    let _ = writeln!(out, "SPACING 1 1 1");
+    let _ = writeln!(out, "POINT_DATA {n_points}");
+
+    let _ = writeln!(out, "VECTORS velocity float");
+    for i in 0..n_points {
+        let u = snap.u.get(i).copied().unwrap_or(0.0);
+        let v = snap.v.get(i).copied().unwrap_or(0.0);
+        let w = snap.w.get(i).copied().unwrap_or(0.0);
+        let _ = writeln!(out, "{u:.6e} {v:.6e} {w:.6e}");
+    }
+
+    write_vtk_scalar(&mut out, "speed", &snap.speed, n_points);
+    write_vtk_scalar(&mut out, "pressure", &snap.pressure, n_points);
 
     let _ = writeln!(out, "SCALARS solid int 1");
     let _ = writeln!(out, "LOOKUP_TABLE default");
@@ -245,27 +290,69 @@ fn cmd_run(
         .map_err(|e| format!("failed to create {}: {e}", target_dir.display()))?;
 
     let start = Instant::now();
-    let mut engine = LbmEngine::from_case(&case, prefer_gpu);
-    let backend = engine.backend_label().to_string();
-
     let chunk_size: u32 = 250;
     let mut remaining = steps;
     let mut last_tel = SolverTelemetry::default();
-    while remaining > 0 {
-        let batch = remaining.min(chunk_size);
-        last_tel = engine.step(batch);
-        remaining -= batch;
-        if last_tel.diverged {
-            eprintln!(
-                "Warning: solver diverged at step {} (max_speed={:.4e})",
-                last_tel.step, last_tel.max_speed
-            );
-            break;
+    let backend: String;
+
+    match case.dimension {
+        Dimension::D2 => {
+            let mut engine = LbmEngine::from_case(&case, prefer_gpu);
+            backend = engine.backend_label().to_string();
+            while remaining > 0 {
+                let batch = remaining.min(chunk_size);
+                last_tel = engine.step(batch);
+                remaining -= batch;
+                if last_tel.diverged {
+                    eprintln!(
+                        "Warning: solver diverged at step {} (max_speed={:.4e})",
+                        last_tel.step, last_tel.max_speed
+                    );
+                    break;
+                }
+            }
+            let snap = engine.snapshot();
+            let snap_path = target_dir.join("snapshot.json");
+            let snap_json = serde_json::to_string(&snap)
+                .map_err(|e| format!("failed to serialize snapshot.json: {e}"))?;
+            fs::write(&snap_path, snap_json)
+                .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
+
+            let vtk_path = target_dir.join("field.vtk");
+            let vtk_text = format_vtk_structured_points(&snap);
+            fs::write(&vtk_path, vtk_text)
+                .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+        }
+        Dimension::D3 => {
+            let mut engine = LbmEngine3D::from_case(&case, prefer_gpu);
+            backend = engine.backend_label().to_string();
+            while remaining > 0 {
+                let batch = remaining.min(chunk_size);
+                last_tel = engine.step(batch);
+                remaining -= batch;
+                if last_tel.diverged {
+                    eprintln!(
+                        "Warning: 3D solver diverged at step {} (max_speed={:.4e})",
+                        last_tel.step, last_tel.max_speed
+                    );
+                    break;
+                }
+            }
+            let snap = engine.snapshot_3d();
+            let snap_path = target_dir.join("snapshot_3d.json");
+            let snap_json = serde_json::to_string(&snap)
+                .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
+            fs::write(&snap_path, snap_json)
+                .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
+
+            let vtk_path = target_dir.join("field.vtk");
+            let vtk_text = format_vtk_structured_points_3d(&snap);
+            fs::write(&vtk_path, vtk_text)
+                .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
         }
     }
 
     let elapsed_ms = start.elapsed().as_millis();
-    let snap = engine.snapshot();
 
     let meta = RunMeta {
         case_id: case.id.clone(),
@@ -286,22 +373,10 @@ fn cmd_run(
     };
 
     let meta_path = target_dir.join("meta.json");
-    let snap_path = target_dir.join("snapshot.json");
-    let vtk_path = target_dir.join("field.vtk");
-
     let meta_json = serde_json::to_string_pretty(&meta)
         .map_err(|e| format!("failed to serialize meta.json: {e}"))?;
     fs::write(&meta_path, format!("{meta_json}\n"))
         .map_err(|e| format!("failed to write {}: {e}", meta_path.display()))?;
-
-    let snap_json = serde_json::to_string(&snap)
-        .map_err(|e| format!("failed to serialize snapshot.json: {e}"))?;
-    fs::write(&snap_path, snap_json)
-        .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
-
-    let vtk_text = format_vtk_structured_points(&snap);
-    fs::write(&vtk_path, vtk_text)
-        .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
 
     println!(
         "Completed '{}' via {} in {} ms ({} steps, max_speed={:.4}, cd={:.4}, cl={:.4})",
@@ -353,7 +428,27 @@ fn cmd_validate() -> Result<(), String> {
         if cyl_ok { "PASS" } else { "FAIL" }
     );
 
-    if cav_ok && cyl_ok {
+    // 3. 3D Cavity Re=100 smoke verification
+    let mut cav3d = CaseDocument::cavity_3d_re100();
+    cav3d.grid.nx = 20;
+    cav3d.grid.ny = 20;
+    cav3d.grid.nz = 20;
+    let mut cav3d_solver = CpuLbmSolver3D::new(LbmConfig3D::from_case(&cav3d));
+    let cav3d_tel = cav3d_solver.step(100);
+    let cav3d_snap = cav3d_solver.snapshot_3d();
+    let nx3 = cav3d_snap.nx as usize;
+    let ny3 = cav3d_snap.ny as usize;
+    let nz3 = cav3d_snap.nz as usize;
+    let upper_u3 = cav3d_snap.u[((nz3 / 2) * ny3 + (ny3 - 2)) * nx3 + (nx3 / 2)];
+    let cav3d_ok = !cav3d_tel.diverged && upper_u3 > 0.0;
+    println!(
+        "| 3D Cavity (Re=100) | 20x20x20 | {} | {:.4} | n/a | {} |",
+        cav3d_tel.step,
+        cav3d_tel.max_speed,
+        if cav3d_ok { "PASS" } else { "FAIL" }
+    );
+
+    if cav_ok && cyl_ok && cav3d_ok {
         Ok(())
     } else {
         Err("one or more validation smoke benchmarks failed".to_string())
@@ -462,6 +557,31 @@ mod tests {
         assert!(vtk.contains("DATASET STRUCTURED_POINTS"));
         assert!(vtk.contains("DIMENSIONS 3 2 1"));
         assert!(vtk.contains("POINT_DATA 6"));
+        assert!(vtk.contains("VECTORS velocity float"));
+        assert!(vtk.contains("SCALARS speed float 1"));
+        assert!(vtk.contains("SCALARS solid int 1"));
+    }
+
+    #[test]
+    fn vtk_3d_formatter_matches_dimensions_and_point_count() {
+        let snap = FieldSnapshot3D {
+            nx: 3,
+            ny: 2,
+            nz: 4,
+            step: 5,
+            u: vec![0.1; 24],
+            v: vec![0.2; 24],
+            w: vec![0.3; 24],
+            speed: vec![0.374; 24],
+            rho: vec![1.0; 24],
+            pressure: vec![0.0; 24],
+            solid: vec![0; 24],
+        };
+
+        let vtk = format_vtk_structured_points_3d(&snap);
+        assert!(vtk.contains("DATASET STRUCTURED_POINTS"));
+        assert!(vtk.contains("DIMENSIONS 3 2 4"));
+        assert!(vtk.contains("POINT_DATA 24"));
         assert!(vtk.contains("VECTORS velocity float"));
         assert!(vtk.contains("SCALARS speed float 1"));
         assert!(vtk.contains("SCALARS solid int 1"));

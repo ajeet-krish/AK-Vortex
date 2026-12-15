@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::boundary::{BoundaryCondition, BoundaryKind};
-use crate::geometry::{GeometryEntity, GeometryKind, Point2};
+use crate::geometry::{GeometryEntity, GeometryKind, Point2, Point3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Dimension {
@@ -430,6 +430,102 @@ impl CaseDocument {
             ref_length: Some(1.0),
         }
     }
+
+    pub fn cavity_3d_re100() -> Self {
+        Self {
+            id: "3d_cavity_re100".to_string(),
+            name: "3D Lid-Driven Cavity (Re=100)".to_string(),
+            dimension: Dimension::D3,
+            backend: SolverBackend::GpuLbm,
+            grid: DomainGrid {
+                nx: 32,
+                ny: 32,
+                nz: 32,
+                lx: 1.0,
+                ly: 1.0,
+                lz: 1.0,
+            },
+            fluid: FluidParams {
+                reynolds: 100.0,
+                mach: 0.05,
+                gamma: 1.4,
+                t_ref: 300.0,
+                u_inflow: 0.08,
+            },
+            geometry: vec![],
+            boundaries: vec![
+                BoundaryCondition {
+                    id: "bc-lid-3d".to_string(),
+                    name: "Moving Top Lid".to_string(),
+                    target_patch: "top".to_string(),
+                    kind: BoundaryKind::MovingWall {
+                        velocity: [0.08, 0.0, 0.0],
+                    },
+                },
+                BoundaryCondition {
+                    id: "bc-walls-3d".to_string(),
+                    name: "Fixed Cavity Walls".to_string(),
+                    target_patch: "walls".to_string(),
+                    kind: BoundaryKind::NoSlipWall,
+                },
+            ],
+            wall_treatment: WallTreatment::NoSlip,
+            inlet_profile: InletProfile::Uniform,
+            ref_length: None,
+        }
+    }
+
+    pub fn sphere_3d_re100() -> Self {
+        Self {
+            id: "3d_sphere_re100".to_string(),
+            name: "3D Sphere Flow (Re=100)".to_string(),
+            dimension: Dimension::D3,
+            backend: SolverBackend::GpuLbm,
+            grid: DomainGrid {
+                nx: 64,
+                ny: 32,
+                nz: 32,
+                lx: 2.0,
+                ly: 1.0,
+                lz: 1.0,
+            },
+            fluid: FluidParams {
+                reynolds: 100.0,
+                mach: 0.05,
+                gamma: 1.4,
+                t_ref: 300.0,
+                u_inflow: 0.06,
+            },
+            geometry: vec![GeometryEntity {
+                id: "geo-sphere".to_string(),
+                name: "Sphere".to_string(),
+                visible: true,
+                kind: GeometryKind::Sphere {
+                    center: Point3::new(0.6, 0.5, 0.5),
+                    radius: 0.125,
+                },
+            }],
+            boundaries: vec![
+                BoundaryCondition {
+                    id: "bc-inlet-3d".to_string(),
+                    name: "West Inlet".to_string(),
+                    target_patch: "west".to_string(),
+                    kind: BoundaryKind::VelocityInlet {
+                        velocity: [0.06, 0.0, 0.0],
+                    },
+                },
+                BoundaryCondition {
+                    id: "bc-outlet-3d".to_string(),
+                    name: "East Outlet".to_string(),
+                    target_patch: "east".to_string(),
+                    kind: BoundaryKind::PressureOutlet { p_gauge: 0.0 },
+                },
+            ],
+            wall_treatment: WallTreatment::FreeSlip,
+            inlet_profile: InletProfile::Uniform,
+            ref_length: None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -445,5 +541,18 @@ mod tests {
         assert_eq!(safe_case_token("///"), "case");
         assert_eq!(safe_case_token("_leading_and_trailing_"), "leading_and_trailing");
         assert_eq!(safe_case_token(""), "case");
+    }
+
+    #[test]
+    fn case_3d_presets_json_roundtrip() {
+        for case in [
+            super::CaseDocument::cavity_3d_re100(),
+            super::CaseDocument::sphere_3d_re100(),
+        ] {
+            let json = serde_json::to_string_pretty(&case).expect("serialize 3d case");
+            let parsed: super::CaseDocument =
+                serde_json::from_str(&json).expect("deserialize 3d case");
+            assert_eq!(case, parsed);
+        }
     }
 }

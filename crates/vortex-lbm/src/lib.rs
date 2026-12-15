@@ -1,13 +1,75 @@
 pub mod config;
+pub mod config3d;
 pub mod cpu_solver;
+pub mod cpu_solver_3d;
 pub mod gpu_solver;
+pub mod gpu_solver_3d;
 pub mod lattice;
+pub mod lattice3d;
 
-use vortex_ir::{CaseDocument, FieldSnapshot, SolverTelemetry};
+use vortex_ir::{CaseDocument, FieldSnapshot, FieldSnapshot3D, SolverTelemetry};
 
 pub use config::{CaseMode, LbmConfig};
+pub use config3d::{CaseMode3D, LbmConfig3D};
 pub use cpu_solver::CpuLbmSolver;
+pub use cpu_solver_3d::CpuLbmSolver3D;
 pub use gpu_solver::GpuLbmSolver;
+pub use gpu_solver_3d::GpuLbmSolver3D;
+
+pub enum LbmEngine3D {
+    Gpu(GpuLbmSolver3D),
+    Cpu {
+        solver: CpuLbmSolver3D,
+        gpu_declined: bool,
+    },
+}
+
+impl LbmEngine3D {
+    pub fn from_case(case: &CaseDocument, prefer_gpu: bool) -> Self {
+        let cfg = LbmConfig3D::from_case(case);
+        if prefer_gpu {
+            if let Some(gpu) = GpuLbmSolver3D::try_new(cfg.clone()) {
+                return Self::Gpu(gpu);
+            }
+            return Self::Cpu {
+                solver: CpuLbmSolver3D::new(cfg),
+                gpu_declined: true,
+            };
+        }
+        Self::Cpu {
+            solver: CpuLbmSolver3D::new(cfg),
+            gpu_declined: false,
+        }
+    }
+
+    pub fn step(&mut self, n_steps: u32) -> SolverTelemetry {
+        match self {
+            LbmEngine3D::Gpu(s) => s.step(n_steps),
+            LbmEngine3D::Cpu { solver, .. } => solver.step(n_steps),
+        }
+    }
+
+    pub fn snapshot_3d(&self) -> FieldSnapshot3D {
+        match self {
+            LbmEngine3D::Gpu(s) => s.snapshot_3d(),
+            LbmEngine3D::Cpu { solver, .. } => solver.snapshot_3d(),
+        }
+    }
+
+    pub fn backend_label(&self) -> &str {
+        match self {
+            LbmEngine3D::Gpu(s) => s.backend_label(),
+            LbmEngine3D::Cpu {
+                gpu_declined: false,
+                ..
+            } => "CPU-LBM-3D (rayon)",
+            LbmEngine3D::Cpu {
+                gpu_declined: true,
+                ..
+            } => "CPU-LBM-3D (rayon, GPU declined)",
+        }
+    }
+}
 
 pub enum LbmEngine {
     Gpu(GpuLbmSolver),
@@ -400,6 +462,103 @@ mod tests {
         assert!(
             k > 90.0 && k < 400.0,
             "loss coefficient K = {k} outside the acceptance band"
+        );
+    }
+
+    #[test]
+    fn d3q19_cavity_mass_conservation() {
+        let mut case = CaseDocument::cavity_3d_re100();
+        case.grid.nx = 24;
+        case.grid.ny = 24;
+        case.grid.nz = 24;
+        let cfg = LbmConfig3D::from_case(&case);
+        let mut solver = CpuLbmSolver3D::new(cfg);
+
+        let initial_mass = solver.total_mass();
+        let tel = solver.step(100);
+        let final_mass = solver.total_mass();
+
+        assert!(!tel.diverged);
+        let drift = (final_mass - initial_mass).abs() / initial_mass;
+        assert!(drift < 1e-4, "3D cavity mass drift too large: {drift}");
+    }
+
+    #[test]
+    fn d3q19_cavity_vortex_formation() {
+        let mut case = CaseDocument::cavity_3d_re100();
+        case.grid.nx = 24;
+        case.grid.ny = 24;
+        case.grid.nz = 24;
+        let cfg = LbmConfig3D::from_case(&case);
+        let mut solver = CpuLbmSolver3D::new(cfg);
+
+        let tel = solver.step(150);
+        assert!(!tel.diverged);
+        let snap = solver.snapshot_3d();
+        let nx = snap.nx as usize;
+        let ny = snap.ny as usize;
+        let nz = snap.nz as usize;
+        let z_mid = nz / 2;
+        let x_mid = nx / 2;
+        let upper_u = snap.u[(z_mid * ny + (ny - 2)) * nx + x_mid];
+        let lower_u = snap.u[(z_mid * ny + (ny / 3)) * nx + x_mid];
+        assert!(
+            upper_u > 0.0,
+            "expected positive upper lid-driven flow, got {upper_u}"
+        );
+        assert!(
+            lower_u < 0.0,
+            "expected negative lower return vortex, got {lower_u}"
+        );
+    }
+
+    #[test]
+    fn d3q19_sphere_positive_drag() {
+        let mut case = CaseDocument::sphere_3d_re100();
+        case.grid.nx = 48;
+        case.grid.ny = 24;
+        case.grid.nz = 24;
+        let cfg = LbmConfig3D::from_case(&case);
+        let mut solver = CpuLbmSolver3D::new(cfg);
+
+        let tel = solver.step(100);
+        assert!(!tel.diverged);
+        assert!(tel.max_speed > 0.01);
+        assert!(tel.cd > 0.0, "expected positive 3D sphere drag, got {}", tel.cd);
+    }
+
+    #[test]
+    fn d3q19_gpu_cpu_parity() {
+        let mut case = CaseDocument::cavity_3d_re100();
+        case.grid.nx = 24;
+        case.grid.ny = 24;
+        case.grid.nz = 24;
+        let cfg = LbmConfig3D::from_case(&case);
+
+        let Some(mut gpu) = GpuLbmSolver3D::try_new(cfg.clone()) else {
+            return;
+        };
+        let mut cpu = CpuLbmSolver3D::new(cfg);
+
+        let gpu_tel = gpu.step(50);
+        let cpu_tel = cpu.step(50);
+        assert!(!gpu_tel.diverged);
+        assert!(!cpu_tel.diverged);
+
+        let gs = gpu.snapshot_3d();
+        let cs = cpu.snapshot_3d();
+        let mut sq_err = 0.0f64;
+        let n = gs.u.len();
+        for i in 0..n {
+            let du = (gs.u[i] - cs.u[i]) as f64;
+            let dv = (gs.v[i] - cs.v[i]) as f64;
+            let dw = (gs.w[i] - cs.w[i]) as f64;
+            sq_err += du * du + dv * dv + dw * dw;
+        }
+        let rms = (sq_err / (n as f64)).sqrt();
+        assert!(
+            rms < 1e-4,
+            "3D GPU vs CPU RMS velocity difference too large: {rms}"
         );
     }
 }

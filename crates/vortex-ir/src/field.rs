@@ -64,6 +64,21 @@ pub struct FieldSnapshot {
     pub solid: Vec<u8>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FieldSnapshot3D {
+    pub nx: u32,
+    pub ny: u32,
+    pub nz: u32,
+    pub step: u64,
+    pub u: Vec<f32>,
+    pub v: Vec<f32>,
+    pub w: Vec<f32>,
+    pub speed: Vec<f32>,
+    pub rho: Vec<f32>,
+    pub pressure: Vec<f32>,
+    pub solid: Vec<u8>,
+}
+
 impl FieldSnapshot {
     pub fn scalar_slice(&self, field: FieldKind) -> &[f32] {
         match field {

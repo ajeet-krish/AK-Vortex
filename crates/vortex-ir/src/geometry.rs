@@ -57,6 +57,14 @@ pub enum GeometryKind {
         path: String,
         format: MeshFormat,
     },
+    Sphere {
+        center: Point3,
+        radius: f64,
+    },
+    Box3D {
+        min: Point3,
+        max: Point3,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -80,6 +88,8 @@ impl GeometryEntity {
                 MeshFormat::Svg => "SVG",
                 MeshFormat::Dxf => "DXF",
             },
+            GeometryKind::Sphere { .. } => "Sphere",
+            GeometryKind::Box3D { .. } => "Box3D",
         }
     }
 }
