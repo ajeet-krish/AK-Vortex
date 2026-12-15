@@ -11,7 +11,7 @@ const HARDWARE_CASES = [
     title: 'Supersonic Blunt Re-entry Capsule (Ma=3.0)',
     img: './assets/images/cases3d/reentry_capsule_schlieren.png',
     desc: 'Spherical-segment heatshield + 4 RCS pods at AoA = 0 vs. 15 deg (144x68x68 HLLC/MUSCL) with Billig bow-shock comparison and CrucibleFEA FSI handoff.',
-    metrics: 'Cd = 1.1688 | Cl = -0.0808 | Peak +121.5 kPa FSI',
+    metrics: 'Cd = 1.1805 | Cl = -0.1030 | Peak +120.8 kPa FSI',
   },
   {
     chapter: '02',
@@ -20,7 +20,7 @@ const HARDWARE_CASES = [
     title: 'Supersonic DSI & S-Duct Fighter Intake (Ma=1.6)',
     img: './assets/images/cases3d/dsi_sduct_aip.png',
     desc: '3D Diverterless Supersonic Inlet bump + curved S-duct diffuser comparing smooth baseline vs. 4 internal vortex generators on 160x72x72.',
-    metrics: 'AIP Ma = 1.235 | -2.6% pressure spread w/ VGs',
+    metrics: 'AIP Ma = 1.235 | -2.4% pressure spread w/ VGs',
   },
   {
     chapter: '03',
@@ -28,8 +28,8 @@ const HARDWARE_CASES = [
     tag: 'Automotive / Motorsport',
     title: 'Formula Underbody Venturi & Straked Diffuser',
     img: './assets/images/cases3d/venturi_diffuser_comparison.png',
-    desc: 'Ground-effect Venturi tunnel + 15 deg straked rear diffuser vs. baseline flat floor on a 224x88x88 Metal GPU grid (1.73M cells).',
-    metrics: 'Cl = +0.6925 -> -2.5571 | -Cl/Cd = 2.458',
+    desc: 'OpenCASCADE 2022+ F1 central plank, dual Venturi tunnels, forward floor-edge strakes, and 15 deg straked diffuser vs. flat floor on 224x88x88.',
+    metrics: 'Cl = +0.8077 -> -1.1937 | -Cl/Cd = 1.075',
   },
   {
     chapter: '04',
@@ -37,8 +37,8 @@ const HARDWARE_CASES = [
     tag: 'Mechanical / Fluidics',
     title: '3D Multi-Stage Tesla Valve Fluidic Diode',
     img: './assets/images/cases3d/tesla_valve_comparison.png',
-    desc: '3-stage no-moving-parts fluidic diode simulated in forward vs. reverse flow on a 224x88x64 internal duct grid (752,202 matched solid cells).',
-    metrics: 'Di = 1.0508 | dP_rev = 0.04614 vs dP_fwd = 0.04391',
+    desc: '4-stage OpenCASCADE alternating teardrop fluidic diode simulated in forward vs. reverse flow on a 224x88x64 internal duct grid.',
+    metrics: 'Di = 1.0021 | dP_rev = 0.06147 vs dP_fwd = 0.06134',
   },
   {
     chapter: '05',
@@ -47,7 +47,7 @@ const HARDWARE_CASES = [
     title: '3D Swept UAV Wing with Winglet',
     img: './assets/images/cases3d/3d_uav_wing_winglet_velocity.png',
     desc: 'Swept, tapered NACA 2412 wing at 6 deg angle of attack with a blended upturned winglet on a 224x88x96 grid (1.89M cells).',
-    metrics: 'Cd = 0.7447 | Cl = +2.3978 | 11,646 ms',
+    metrics: 'Cd = 0.7144 | Cl = +2.4393 | 12,032 ms',
   },
   {
     chapter: '06',
@@ -56,7 +56,7 @@ const HARDWARE_CASES = [
     title: 'Motorsport Rear Wing & DRS Flap',
     img: './assets/images/cases3d/3d_rear_wing_drs_closed_velocity.png',
     desc: 'Dual-element inverted cambered rear wing with endplates comparing DRS Closed (28 deg flap) vs. DRS Open (4 deg flap) on 224x88x88.',
-    metrics: 'Cl = -2.5445 -> -1.8929 | -25.6% downforce',
+    metrics: 'Cl = -2.1692 -> -1.4004 | -35.4% downforce',
   },
   {
     chapter: '07',

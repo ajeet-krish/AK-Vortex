@@ -21,7 +21,7 @@ export const DsiSDuctPage: React.FC = () => {
       <ReportSection number="2.1" title="DSI Compression & S-Duct Secondary Flow">
         <MarginNote label="AIP Distortion">
           Adding 4 lower-wall vortex generators reduces static pressure spread at the compressor face (x = 1.55 m)
-          from 1.5431 to 1.5034 (-2.6%).
+          from 1.5665 to 1.5296 (-2.4%).
         </MarginNote>
         <p>
           An S-duct diffuser hides the turbine compressor face from radar line-of-sight by offsetting the duct
@@ -50,7 +50,7 @@ export const DsiSDuctPage: React.FC = () => {
         src="./assets/images/cases3d/dsi_sduct_aip.png"
         alt="DSI S-Duct AIP compressor face uniformity comparison"
         figureNumber="Figure 2.2"
-        caption="Cross-sectional Aerodynamic Interface Plane (AIP, x = 1.55 m) Mach contours comparing the smooth baseline S-duct (p_spread = 1.5431) against the 4-vane vortex-generator configuration (p_spread = 1.5034)."
+        caption="Cross-sectional Aerodynamic Interface Plane (AIP, x = 1.55 m) Mach contours comparing the smooth baseline S-duct (p_spread = 1.5665) against the 4-vane vortex-generator configuration (p_spread = 1.5296)."
       />
 
       <StaticFigure
@@ -78,12 +78,12 @@ export const DsiSDuctPage: React.FC = () => {
         ]}
         rows={[
           { metric: 'CAD / Case Config', base: 'dsi_sduct_baseline.stl', vg: 'dsi_sduct_vg.stl', notes: 'cases/3d_dsi_sduct_*.json (160x72x72, 829,440 cells, HLLC/MUSCL)' },
-          { metric: 'AIP Mean Mach (x = 1.55 m)', base: '1.2339', vg: '1.2346', notes: 'Slight internal mass-flow recovery with VGs' },
-          { metric: 'AIP Pressure Spread', base: '1.5431', vg: '1.5034', notes: '-2.6% pressure distortion spread at compressor face' },
-          { metric: 'Nacelle Drag (Cd)', base: '0.6450', vg: '0.6794', notes: '+5.3% parasitic drag penalty from internal VG vanes' },
-          { metric: 'Nacelle Lift (Cl)', base: '-0.5509', vg: '-0.5658', notes: 'Downward force from upward S-duct momentum turning' },
-          { metric: 'Peak Mach (a_inf = 1.0)', base: '1.8407', vg: '1.8271', notes: 'Cowl-lip expansion peak' },
-          { metric: 'Voxelized Solid / Faces', base: '18,342 / 15,258', vg: '18,346 / 15,814', notes: 'Open-ended thick-walled S-duct + DSI compression bump' },
+          { metric: 'AIP Mean Mach (x = 1.55 m)', base: '1.2346', vg: '1.2345', notes: 'Matched internal mass-flow recovery across S-bend' },
+          { metric: 'AIP Pressure Spread', base: '1.5665', vg: '1.5296', notes: '-2.4% pressure distortion spread at compressor face' },
+          { metric: 'Nacelle Drag (Cd)', base: '0.6279', vg: '0.6621', notes: '+5.4% parasitic drag penalty from internal VG vanes' },
+          { metric: 'Nacelle Lift (Cl)', base: '-0.5527', vg: '-0.5302', notes: 'Downward force from upward S-duct momentum turning' },
+          { metric: 'Peak Mach (a_inf = 1.0)', base: '1.8423', vg: '1.8285', notes: 'Cowl-lip expansion peak' },
+          { metric: 'Voxelized Solid / Faces', base: '18,591 / 14,944', vg: '18,799 / 15,138', notes: 'OpenCASCADE thick-walled S-duct + DSI compression bump' },
         ]}
       />
     </MonographChapter>

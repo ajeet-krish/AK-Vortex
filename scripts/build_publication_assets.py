@@ -790,10 +790,10 @@ def plot_tesla_valve_study():
         dps[cid] = float(p_ax[10:20].mean() - p_ax[-20:-10].mean())
         axes[0].plot(x_grid, p_norm * 1e3, label=label, color=col, lw=2.1, ls=ls)
 
-    axes[0].axvspan(0.28, 2.12, color="#6e6c66", alpha=0.08, label="3-Stage Valve Core")
+    axes[0].axvspan(0.28, 2.12, color="#6e6c66", alpha=0.08, label="4-Stage Valve Core")
     axes[0].set_xlabel("Axial x (m)")
     axes[0].set_ylabel("Gauge Pressure p - p_out (x 1e-3 l.u.)")
-    axes[0].set_title("Axial Pressure Drop Across 3-Stage Tesla Valve", fontsize=10.5, fontweight="bold")
+    axes[0].set_title("Axial Pressure Drop Across 4-Stage Tesla Valve", fontsize=10.5, fontweight="bold")
     axes[0].grid(True, alpha=0.3)
     axes[0].legend(fontsize=8.5)
 
@@ -821,8 +821,8 @@ if __name__ == "__main__":
         ("3d_dsi_sduct_vg", "3D DSI & S-Duct Intake (Vortex Generators, Ma=1.6)", "cad/dsi_sduct_vg.stl", 2.4, 1.0, 1.0, True),
         ("3d_venturi_diffuser_baseline", "3D Formula Underbody (Baseline Flat Floor)", "cad/venturi_diffuser_baseline.stl", 2.5, 1.0, 1.0, False),
         ("3d_venturi_diffuser_straked", "3D Formula Underbody Venturi + Straked Diffuser", "cad/venturi_diffuser_straked.stl", 2.5, 1.0, 1.0, False),
-        ("3d_tesla_valve_forward", "3D 3-Stage Tesla Valve (Forward Flow)", "cad/tesla_valve_forward.stl", 2.4, 1.0, 1.0, False),
-        ("3d_tesla_valve_reverse", "3D 3-Stage Tesla Valve (Reverse Flow)", "cad/tesla_valve_reverse.stl", 2.4, 1.0, 1.0, False),
+        ("3d_tesla_valve_forward", "3D 4-Stage Tesla Valve (Forward Flow)", "cad/tesla_valve_forward.stl", 2.4, 1.0, 1.0, False),
+        ("3d_tesla_valve_reverse", "3D 4-Stage Tesla Valve (Reverse Flow)", "cad/tesla_valve_reverse.stl", 2.4, 1.0, 1.0, False),
         ("3d_uav_wing_winglet", "3D Swept UAV Wing with Winglet", "cad/uav_wing_winglet.stl", 2.5, 1.0, 1.2, False),
         ("3d_rear_wing_drs_closed", "3D Motorsport Rear Wing (DRS Closed)", "cad/rear_wing_drs_closed.stl", 2.5, 1.0, 1.0, False),
         ("3d_rear_wing_drs_open", "3D Motorsport Rear Wing (DRS Open)", "cad/rear_wing_drs_open.stl", 2.5, 1.0, 1.0, False),

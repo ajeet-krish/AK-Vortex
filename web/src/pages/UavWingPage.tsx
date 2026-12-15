@@ -88,11 +88,11 @@ export const UavWingPage: React.FC = () => {
         ]}
         rows={[
           { metric: 'CAD / Case Config', value: 'cad/uav_wing_winglet.stl', notes: 'cases/3d_uav_wing_winglet.json (GPU-LBM-3D Metal + Bouzidi)' },
-          { metric: 'Domain Grid / Backend', value: '224x88x96 (Metal GPU)', notes: '1,892,352 total cells solved in 11,646 ms' },
-          { metric: 'Voxelized Solid / Surface Faces', value: '3,739 / 3,678', notes: 'Watertight STL + Bouzidi sub-grid curved walls' },
-          { metric: 'Lift Coefficient (Cl)', value: '+2.3978', notes: 'Strong positive lift from 6 deg AoA and NACA 2412 camber' },
-          { metric: 'Drag Coefficient (Cd)', value: '0.7447', notes: 'Form + pressure drag at Re = 1,000' },
-          { metric: 'Peak Normalized Speed', value: '0.0729 (lattice)', notes: 'Smooth subsonic acceleration over upper wing surface' },
+          { metric: 'Domain Grid / Backend', value: '224x88x96 (Metal GPU)', notes: '1,892,352 total cells solved in 12,032 ms' },
+          { metric: 'Voxelized Solid / Surface Faces', value: '3,965 / 4,278', notes: 'OpenCASCADE NACA 2412 loft + Bouzidi sub-grid curved walls' },
+          { metric: 'Lift Coefficient (Cl)', value: '+2.4393', notes: 'Strong positive lift from 6 deg AoA and NACA 2412 camber' },
+          { metric: 'Drag Coefficient (Cd)', value: '0.7144', notes: 'Form + pressure drag at Re = 1,000' },
+          { metric: 'Peak Normalized Speed', value: '0.0734 (lattice)', notes: 'Smooth subsonic acceleration over upper wing surface' },
         ]}
       />
     </MonographChapter>

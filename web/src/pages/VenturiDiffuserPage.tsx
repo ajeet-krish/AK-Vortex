@@ -20,18 +20,17 @@ export const VenturiDiffuserPage: React.FC = () => {
     >
       <ReportSection number="3.1" title="Ground-Effect Venturi Suction & Diffuser Expansion">
         <MarginNote label="Downforce Gain">
-          Adding the 15 deg Venturi diffuser with twin strakes flips lift from Cl = +0.6925 (flat floor) to Cl =
-          -2.5571 (net delta Cl = -3.2496) at L/D = -2.458.
+          Adding the 2022+ F1 central plank, dual Venturi tunnels, forward floor-edge strakes, and 15 deg straked diffuser flips lift from Cl = +0.8077 (flat floor) to Cl = -1.1937 (net delta Cl = -2.0014) at -Cl/Cd = 1.075.
         </MarginNote>
         <p>
           Without a rear expansion diffuser, a flat underbody floor with an upward-sloped nose splitter suffers from
-          positive pressure recovery under the nose and produces net positive lift (<MathFormula tex="C_L = +0.6925" />
-          ). Expanding the flow through a <MathFormula tex="15^\circ" /> rear diffuser bounded by two longitudinal
-          strakes (<MathFormula tex="z = 0.38, 0.62\text{ m}" />) accelerates air through the Venturi throat,
-          dropping the underbody pressure coefficient to <MathFormula tex="C_p \approx -1.27" />:
+          positive pressure recovery under the nose and produces net positive lift (<MathFormula tex="C_L = +0.8077" />
+          ). Sculpting dual Venturi tunnels around a central FIA skid plank (<MathFormula tex="x \in [0.40, 1.15]\text{ m}" />
+          ), sealed by forward floor-edge strakes and expanding through a <MathFormula tex="15^\circ" /> rear
+          diffuser with four longitudinal strakes, accelerates air through the throat and generates strong suction:
         </p>
         <MathBlock
-          tex="C_p(x) = \frac{p(x) - p_\infty}{\frac{1}{2}\rho_\infty U_\infty^2}, \qquad \eta_{\text{aero}} = \frac{-C_L}{C_D} = 2.458"
+          tex="C_p(x) = \frac{p(x) - p_\infty}{\frac{1}{2}\rho_\infty U_\infty^2}, \qquad \eta_{\text{aero}} = \frac{-C_L}{C_D} = 1.075"
           eqNumber="3.1"
           caption="Underbody pressure coefficient and ground-effect aerodynamic efficiency (-Cl / Cd)."
         />
@@ -51,7 +50,7 @@ export const VenturiDiffuserPage: React.FC = () => {
         src="./assets/images/cases3d/venturi_diffuser_comparison.png"
         alt="Venturi diffuser underbody Cp suction and force comparison"
         figureNumber="Figure 3.2"
-        caption="Underbody centerline Cp(x) suction profile (y = 0.08 m) and downforce/drag comparison between the Baseline Flat Floor (Cl = +0.6925) and Venturi + 15 deg Straked Diffuser (Cl = -2.5571)."
+        caption="Underbody centerline Cp(x) suction profile (y = 0.08 m) and downforce/drag comparison between the Baseline Flat Floor (Cl = +0.8077) and 2022+ F1 Venturi + Straked Diffuser (Cl = -1.1937)."
       />
 
       <StaticFigure
@@ -79,12 +78,12 @@ export const VenturiDiffuserPage: React.FC = () => {
         ]}
         rows={[
           { metric: 'CAD / Case Config', base: 'venturi_diffuser_baseline.stl', straked: 'venturi_diffuser_straked.stl', notes: 'cases/3d_venturi_diffuser_*.json (224x88x88, 1,734,656 cells)' },
-          { metric: 'Downforce (-Cl)', base: '-0.6925', straked: '+2.5571', notes: 'Net delta Cl = -3.2496 downforce swing' },
-          { metric: 'Drag Coefficient (Cd)', base: '0.7821', straked: '1.0403', notes: '+33% induced drag from high-downforce diffuser wake' },
-          { metric: 'Aero Efficiency (-Cl / Cd)', base: '-0.885', straked: '2.458', notes: 'Strong ground-effect downforce-to-drag ratio' },
-          { metric: 'Peak Speed |V| (l.u.)', base: '0.0797', straked: '0.0881', notes: '+10.5% throat acceleration over U_inf = 0.06' },
-          { metric: 'Voxelized Solid / Faces', base: '85,344 / 18,728', straked: '62,748 / 18,802', notes: '1.73M total grid cells; 2 sleek rear diffuser strakes' },
-          { metric: 'Metal GPU Runtime', base: '12,331 ms', straked: '12,213 ms', notes: '1,400 D3Q19 steps on Apple Silicon Metal' },
+          { metric: 'Downforce (-Cl)', base: '-0.8077', straked: '+1.1937', notes: 'Net delta Cl = -2.0014 downforce swing' },
+          { metric: 'Drag Coefficient (Cd)', base: '0.8598', straked: '1.1108', notes: '+29% induced drag from high-downforce diffuser wake' },
+          { metric: 'Aero Efficiency (-Cl / Cd)', base: '-0.939', straked: '1.075', notes: 'Ground-effect downforce-to-drag ratio' },
+          { metric: 'Peak Speed |V| (l.u.)', base: '0.0802', straked: '0.0889', notes: '+10.8% throat acceleration over U_inf = 0.06' },
+          { metric: 'Voxelized Solid / Faces', base: '85,344 / 18,840', straked: '68,199 / 23,912', notes: 'OpenCASCADE FIA plank + dual Venturi tunnels + forward/rear strakes' },
+          { metric: 'Metal GPU Runtime', base: '12,924 ms', straked: '12,788 ms', notes: '1,400 D3Q19 steps on Apple Silicon Metal' },
         ]}
       />
     </MonographChapter>

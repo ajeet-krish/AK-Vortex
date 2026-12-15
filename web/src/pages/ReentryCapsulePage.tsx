@@ -20,7 +20,7 @@ export const ReentryCapsulePage: React.FC = () => {
     >
       <ReportSection number="1.1" title="Detached Bow Shock & Lifting Re-entry Physics">
         <MarginNote label="CrucibleFEA FSI">
-          Exports 5,406 watertight surface faces (peak stagnation gauge pressure +121.5 kPa) to{' '}
+          Exports 4,736 watertight surface faces (peak stagnation gauge pressure +120.8 kPa) to{' '}
           <code>fsi_surface_loads.json</code> for structural heatshield analysis.
         </MarginNote>
         <p>
@@ -58,7 +58,7 @@ export const ReentryCapsulePage: React.FC = () => {
         src="./assets/images/cases3d/3d_reentry_capsule_a15_velocity.png"
         alt="Re-entry capsule Mach number and streamlines at AoA=15"
         figureNumber="Figure 1.3"
-        caption="Mid-plane Mach number (inferno) showing subsonic stagnation behind the detached bow shock and supersonic expansion around the shoulder and RCS pods (peak Ma = 3.2045)."
+        caption="Mid-plane Mach number (inferno) showing subsonic stagnation behind the detached bow shock and supersonic expansion around the shoulder and RCS pods (peak Ma = 3.1989)."
       />
 
       <StaticFigure
@@ -71,12 +71,12 @@ export const ReentryCapsulePage: React.FC = () => {
       <ReportSection number="1.2" title="CrucibleFEA One-Way FSI Load Handoff">
         <p>
           To bridge aerodynamic loads into structural stress analysis, <code>build_publication_assets.py</code>{' '}
-          packages the 5,406 surface pressure samples from the <MathFormula tex="\alpha = 15^\circ" /> solve into{' '}
+          packages the 4,736 surface pressure samples from the <MathFormula tex="\alpha = 15^\circ" /> solve into{' '}
           <code>output/3d_reentry_capsule_a15/fsi_surface_loads.json</code> (schema{' '}
           <code>ak-vortex-crucible-fsi-v1</code>). Evaluated at representative supersonic entry conditions (
           <MathFormula tex="p_\infty = 12.0\text{ kPa}" />, <MathFormula tex="q_\infty = 75.6\text{ kPa}" />), the
-          windward heatshield sustains a peak stagnation gauge pressure of <strong>+121.50 kPa</strong> and an
-          integrated axial drag load of <strong>14,026.8 N</strong>.
+          windward heatshield sustains a peak stagnation gauge pressure of <strong>+120.84 kPa</strong> and an
+          integrated axial drag load of <strong>13,973.8 N</strong>.
         </p>
       </ReportSection>
 
@@ -91,12 +91,12 @@ export const ReentryCapsulePage: React.FC = () => {
         ]}
         rows={[
           { metric: 'CAD / Case Config', a0: 'reentry_capsule_a0.stl', a15: 'reentry_capsule_a15.stl', notes: 'cases/3d_reentry_capsule_a0.json & _a15.json (144x68x68, 665,856 cells)' },
-          { metric: 'Drag Coefficient (Cd)', a0: '1.2106', a15: '1.1688', notes: 'Wave drag + base suction across heatshield & RCS pods' },
-          { metric: 'Lift Coefficient (Cl)', a0: '0.0000', a15: '-0.0808', notes: 'Symmetric at 0 deg; |L/D| = 0.0691 trim authority at 15 deg' },
-          { metric: 'Peak Mach (a_inf = 1.0)', a0: '3.1316', a15: '3.2045', notes: 'Prandtl-Meyer expansion around heatshield shoulder' },
-          { metric: 'Voxelized Solid / Surface Faces', a0: '14,044 / 5,360', a15: '13,828 / 5,406', notes: 'Blunt spherical heatshield + 30 deg cone + 4 RCS pods' },
-          { metric: 'Peak Stagnation Gauge (FSI)', a0: '--', a15: '+121.50 kPa', notes: 'Exported to CrucibleFEA (q_inf = 75.6 kPa, Fx = 14.03 kN)' },
-          { metric: 'Solver Runtime', a0: '5,131 ms', a15: '5,500 ms', notes: 'Compressible-FVM-3D (HLLC/MUSCL)' },
+          { metric: 'Drag Coefficient (Cd)', a0: '1.2234', a15: '1.1805', notes: 'Wave drag + base suction across heatshield & RCS pods' },
+          { metric: 'Lift Coefficient (Cl)', a0: '0.0002', a15: '-0.1030', notes: 'Symmetric at 0 deg; |L/D| = 0.0873 trim authority at 15 deg' },
+          { metric: 'Peak Mach (a_inf = 1.0)', a0: '3.1334', a15: '3.1989', notes: 'Prandtl-Meyer expansion around heatshield shoulder' },
+          { metric: 'Voxelized Solid / Surface Faces', a0: '13,654 / 4,640', a15: '13,608 / 4,736', notes: 'OpenCASCADE spherical heatshield + 30 deg cone + 4 RCS pods' },
+          { metric: 'Peak Stagnation Gauge (FSI)', a0: '--', a15: '+120.84 kPa', notes: 'Exported to CrucibleFEA (q_inf = 75.6 kPa, Fx = 13.97 kN)' },
+          { metric: 'Solver Runtime', a0: '5,053 ms', a15: '5,439 ms', notes: 'Compressible-FVM-3D (HLLC/MUSCL)' },
         ]}
       />
     </MonographChapter>

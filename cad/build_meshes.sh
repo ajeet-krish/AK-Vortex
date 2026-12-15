@@ -14,7 +14,4 @@ for geo in cad/*.geo; do
   echo "  -> ${base}.step + ${base}.stl"
 done
 
-echo "Generating high-density lofted airfoil STLs..."
-python3 scripts/gen_hardware_stls.py
-
-echo "All CAD assets built."
+echo "All OpenCASCADE CAD assets built."
