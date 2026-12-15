@@ -360,12 +360,27 @@ impl GpuLbmSolver3D {
             0.0
         };
 
+        let (cd, cl) = if self.config.mode == CaseMode3D::ExternalFlow {
+            let snap = self.snapshot_3d();
+            let surf = crate::surface3d::extract_surface_3d(
+                &snap,
+                self.config.nx as f64,
+                self.config.ny as f64,
+                self.config.nz as f64,
+                self.config.u_inflow,
+                self.config.ref_area,
+            );
+            (surf.cd, surf.cl)
+        } else {
+            (0.0, 0.0)
+        };
+
         SolverTelemetry {
             step: self.step,
             max_speed,
             residual,
-            cd: 0.0,
-            cl: 0.0,
+            cd,
+            cl,
             diverged: self.diverged,
             backend: self.backend_name.clone(),
         }

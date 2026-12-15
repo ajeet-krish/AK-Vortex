@@ -8,15 +8,21 @@ use std::time::Instant;
 use serde::Serialize;
 use vortex_ir::{
     safe_case_token, CaseDocument, Dimension, FieldSnapshot, FieldSnapshot3D, SolverTelemetry,
+    SurfaceField3D,
 };
 use vortex_lbm::{
-    CpuLbmSolver, CpuLbmSolver3D, LbmConfig, LbmConfig3D, LbmEngine, LbmEngine3D,
+    extract_surface_3d, CpuLbmSolver, CpuLbmSolver3D, LbmConfig, LbmConfig3D, LbmEngine,
+    LbmEngine3D,
 };
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Help,
     Validate,
+    Vv3D {
+        prefer_gpu: bool,
+        out_dir: PathBuf,
+    },
     InitCase {
         preset: String,
         out_path: PathBuf,
@@ -56,6 +62,7 @@ USAGE:
   vortex run <case.json> [--steps N] [--cpu | --gpu] [--out <dir>]
   vortex init-case <preset> <out.json>
   vortex validate
+  vortex vv-3d [--cpu | --gpu] [--out <dir>]
   vortex --help
 
 PRESETS (for init-case):
@@ -86,6 +93,27 @@ where
                 return Err(format!("unexpected argument for validate: {extra}"));
             }
             Ok(Command::Validate)
+        }
+        "vv-3d" => {
+            let mut prefer_gpu = true;
+            let mut out_dir = PathBuf::from("output/vv_3d");
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--cpu" => prefer_gpu = false,
+                    "--gpu" => prefer_gpu = true,
+                    "--out" => {
+                        let dir = iter
+                            .next()
+                            .ok_or_else(|| "--out requires a directory path".to_string())?;
+                        out_dir = PathBuf::from(dir);
+                    }
+                    other => return Err(format!("unknown flag for vv-3d: {other}")),
+                }
+            }
+            Ok(Command::Vv3D {
+                prefer_gpu,
+                out_dir,
+            })
         }
         "init-case" => {
             let preset = iter
@@ -242,6 +270,39 @@ fn format_vtk_structured_points_3d(snap: &FieldSnapshot3D) -> String {
     out
 }
 
+fn format_surface_vtk_3d(surf: &SurfaceField3D) -> String {
+    let n = surf.samples.len();
+    let mut out = String::with_capacity(n * 80);
+    let _ = writeln!(out, "# vtk DataFile Version 3.0");
+    let _ = writeln!(out, "AK-Vortex SurfaceField3D step {}", surf.step);
+    let _ = writeln!(out, "ASCII");
+    let _ = writeln!(out, "DATASET POLYDATA");
+    let _ = writeln!(out, "POINTS {n} float");
+    for s in &surf.samples {
+        let _ = writeln!(out, "{:.6e} {:.6e} {:.6e}", s.x, s.y, s.z);
+    }
+    let _ = writeln!(out, "VERTICES {n} {}", n * 2);
+    for i in 0..n {
+        let _ = writeln!(out, "1 {i}");
+    }
+    let _ = writeln!(out, "POINT_DATA {n}");
+    let _ = writeln!(out, "VECTORS normal float");
+    for s in &surf.samples {
+        let _ = writeln!(out, "{:.6e} {:.6e} {:.6e}", s.nx, s.ny, s.nz);
+    }
+    let _ = writeln!(out, "SCALARS cp float 1");
+    let _ = writeln!(out, "LOOKUP_TABLE default");
+    for s in &surf.samples {
+        let _ = writeln!(out, "{:.6e}", s.cp);
+    }
+    let _ = writeln!(out, "SCALARS pressure float 1");
+    let _ = writeln!(out, "LOOKUP_TABLE default");
+    for s in &surf.samples {
+        let _ = writeln!(out, "{:.6e}", s.pressure);
+    }
+    out
+}
+
 fn write_vtk_scalar(out: &mut String, name: &str, data: &[f32], n_points: usize) {
     let _ = writeln!(out, "SCALARS {name} float 1");
     let _ = writeln!(out, "LOOKUP_TABLE default");
@@ -349,6 +410,34 @@ fn cmd_run(
             let vtk_text = format_vtk_structured_points_3d(&snap);
             fs::write(&vtk_path, vtk_text)
                 .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+
+            if snap.solid.iter().any(|&s| s != 0) {
+                let cfg3d = LbmConfig3D::from_case(&case);
+                let cell_area_phys = (case.grid.ly / case.grid.ny as f64)
+                    * (case.grid.lz / case.grid.nz as f64);
+                let ref_area_phys = (cfg3d.ref_area as f64 * cell_area_phys) as f32;
+                let surf = extract_surface_3d(
+                    &snap,
+                    case.grid.lx,
+                    case.grid.ly,
+                    case.grid.lz,
+                    cfg3d.u_inflow,
+                    ref_area_phys,
+                );
+                last_tel.cd = surf.cd;
+                last_tel.cl = surf.cl;
+
+                let surf_json_path = target_dir.join("surface_cp.json");
+                let surf_json = serde_json::to_string(&surf)
+                    .map_err(|e| format!("failed to serialize surface_cp.json: {e}"))?;
+                fs::write(&surf_json_path, surf_json)
+                    .map_err(|e| format!("failed to write {}: {e}", surf_json_path.display()))?;
+
+                let surf_vtk_path = target_dir.join("surface_cp.vtk");
+                let surf_vtk = format_surface_vtk_3d(&surf);
+                fs::write(&surf_vtk_path, surf_vtk)
+                    .map_err(|e| format!("failed to write {}: {e}", surf_vtk_path.display()))?;
+            }
         }
     }
 
@@ -455,6 +544,207 @@ fn cmd_validate() -> Result<(), String> {
     }
 }
 
+#[derive(Debug, Serialize)]
+struct VvBenchmarkResult {
+    name: String,
+    grid: String,
+    backend: String,
+    steps: u64,
+    metric_name: String,
+    measured: f32,
+    reference: f32,
+    passed: bool,
+    elapsed_ms: u128,
+}
+
+fn run_engine_3d_steps(case: &CaseDocument, steps: u32, prefer_gpu: bool) -> (LbmEngine3D, SolverTelemetry) {
+    let mut engine = LbmEngine3D::from_case(case, prefer_gpu);
+    let chunk = 250u32;
+    let mut rem = steps;
+    let mut tel = SolverTelemetry::default();
+    while rem > 0 {
+        let batch = rem.min(chunk);
+        tel = engine.step(batch);
+        rem -= batch;
+        if tel.diverged {
+            break;
+        }
+    }
+    (engine, tel)
+}
+
+fn cmd_vv_3d(prefer_gpu: bool, out_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create {}: {e}", out_dir.display()))?;
+
+    let mut results = Vec::new();
+    println!("| 3D Benchmark | Grid | Backend | Steps | Metric | Measured | Reference | Status |");
+    println!("| :--- | :--- | :--- | ---: | :--- | ---: | ---: | :--- |");
+
+    // 1. 3D Cubic Cavity (Re=100)
+    {
+        let t0 = Instant::now();
+        let case = CaseDocument::cavity_3d_re100();
+        let (engine, tel) = run_engine_3d_steps(&case, 800, prefer_gpu);
+        let snap = engine.snapshot_3d();
+        let nx = snap.nx as usize;
+        let ny = snap.ny as usize;
+        let nz = snap.nz as usize;
+        let upper_u = snap.u[((nz / 2) * ny + (ny - 2)) * nx + (nx / 2)];
+        let lower_u = snap.u[((nz / 2) * ny + (ny / 3)) * nx + (nx / 2)];
+        let ok = !tel.diverged && upper_u > 0.0 && lower_u < 0.0;
+        let rec = VvBenchmarkResult {
+            name: "3D Cubic Cavity (Re=100)".to_string(),
+            grid: format!("{}x{}x{}", case.grid.nx, case.grid.ny, case.grid.nz),
+            backend: engine.backend_label().to_string(),
+            steps: tel.step,
+            metric_name: "Upper/Lower u sign".to_string(),
+            measured: upper_u,
+            reference: case.fluid.u_inflow as f32,
+            passed: ok,
+            elapsed_ms: t0.elapsed().as_millis(),
+        };
+        println!(
+            "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
+            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            if rec.passed { "PASS" } else { "FAIL" }
+        );
+        results.push(rec);
+    }
+
+    // 2. 3D Sphere Analytic (Re=100)
+    {
+        let t0 = Instant::now();
+        let case = CaseDocument::sphere_3d_re100();
+        let (engine, tel) = run_engine_3d_steps(&case, 800, prefer_gpu);
+        let snap = engine.snapshot_3d();
+        let cfg = LbmConfig3D::from_case(&case);
+        let cell_area = (case.grid.ly / case.grid.ny as f64) * (case.grid.lz / case.grid.nz as f64);
+        let surf = extract_surface_3d(
+            &snap,
+            case.grid.lx,
+            case.grid.ly,
+            case.grid.lz,
+            cfg.u_inflow,
+            (cfg.ref_area as f64 * cell_area) as f32,
+        );
+        let ok = !tel.diverged && surf.cd > 0.3 && surf.cd < 3.0;
+        let rec = VvBenchmarkResult {
+            name: "3D Sphere Analytic (Re=100)".to_string(),
+            grid: format!("{}x{}x{}", case.grid.nx, case.grid.ny, case.grid.nz),
+            backend: engine.backend_label().to_string(),
+            steps: tel.step,
+            metric_name: "Cd".to_string(),
+            measured: surf.cd,
+            reference: 1.09,
+            passed: ok,
+            elapsed_ms: t0.elapsed().as_millis(),
+        };
+        println!(
+            "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
+            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            if rec.passed { "PASS" } else { "FAIL" }
+        );
+        results.push(rec);
+    }
+
+    // 3. 3D Sphere STL (Re=100)
+    {
+        let t0 = Instant::now();
+        let raw = fs::read_to_string("cases/3d_sphere_stl_re100.json")
+            .map_err(|e| format!("failed to read cases/3d_sphere_stl_re100.json: {e}"))?;
+        let case: CaseDocument = serde_json::from_str(&raw)
+            .map_err(|e| format!("failed to parse cases/3d_sphere_stl_re100.json: {e}"))?;
+        let (engine, tel) = run_engine_3d_steps(&case, 600, prefer_gpu);
+        let snap = engine.snapshot_3d();
+        let cfg = LbmConfig3D::from_case(&case);
+        let cell_area = (case.grid.ly / case.grid.ny as f64) * (case.grid.lz / case.grid.nz as f64);
+        let surf = extract_surface_3d(
+            &snap,
+            case.grid.lx,
+            case.grid.ly,
+            case.grid.lz,
+            cfg.u_inflow,
+            (cfg.ref_area as f64 * cell_area) as f32,
+        );
+        let solid_cnt = snap.solid.iter().filter(|&&s| s != 0).count();
+        let ok = !tel.diverged && solid_cnt > 100 && surf.cd > 0.3 && surf.cd < 3.0;
+        let rec = VvBenchmarkResult {
+            name: "3D Sphere STL (Re=100)".to_string(),
+            grid: format!("{}x{}x{}", case.grid.nx, case.grid.ny, case.grid.nz),
+            backend: engine.backend_label().to_string(),
+            steps: tel.step,
+            metric_name: "Cd".to_string(),
+            measured: surf.cd,
+            reference: 1.09,
+            passed: ok,
+            elapsed_ms: t0.elapsed().as_millis(),
+        };
+        println!(
+            "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
+            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            if rec.passed { "PASS" } else { "FAIL" }
+        );
+        results.push(rec);
+    }
+
+    // 4. 3D Ahmed Body 25 deg (STL)
+    {
+        let t0 = Instant::now();
+        let raw = fs::read_to_string("cases/3d_ahmed_25deg.json")
+            .map_err(|e| format!("failed to read cases/3d_ahmed_25deg.json: {e}"))?;
+        let case: CaseDocument = serde_json::from_str(&raw)
+            .map_err(|e| format!("failed to parse cases/3d_ahmed_25deg.json: {e}"))?;
+        let (engine, tel) = run_engine_3d_steps(&case, 600, prefer_gpu);
+        let snap = engine.snapshot_3d();
+        let cfg = LbmConfig3D::from_case(&case);
+        let cell_area = (case.grid.ly / case.grid.ny as f64) * (case.grid.lz / case.grid.nz as f64);
+        let surf = extract_surface_3d(
+            &snap,
+            case.grid.lx,
+            case.grid.ly,
+            case.grid.lz,
+            cfg.u_inflow,
+            (cfg.ref_area as f64 * cell_area) as f32,
+        );
+        let solid_cnt = snap.solid.iter().filter(|&&s| s != 0).count();
+        let nx = snap.nx as usize;
+        let ny = snap.ny as usize;
+        let nz = snap.nz as usize;
+        let wake_idx = ((nz / 2) * ny + (ny / 6)) * nx + ((nx * 2) / 3);
+        let u_wake = snap.u[wake_idx];
+        let ok = !tel.diverged && solid_cnt > 200 && surf.cd > 0.1 && u_wake < cfg.u_inflow;
+        let rec = VvBenchmarkResult {
+            name: "3D Ahmed Body 25 deg (STL)".to_string(),
+            grid: format!("{}x{}x{}", case.grid.nx, case.grid.ny, case.grid.nz),
+            backend: engine.backend_label().to_string(),
+            steps: tel.step,
+            metric_name: "Cd".to_string(),
+            measured: surf.cd,
+            reference: 0.285,
+            passed: ok,
+            elapsed_ms: t0.elapsed().as_millis(),
+        };
+        println!(
+            "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
+            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            if rec.passed { "PASS" } else { "FAIL" }
+        );
+        results.push(rec);
+    }
+
+    let out_json = serde_json::to_string_pretty(&results)
+        .map_err(|e| format!("failed to serialize vv_results_3d.json: {e}"))?;
+    fs::write(out_dir.join("vv_results_3d.json"), format!("{out_json}\n"))
+        .map_err(|e| format!("failed to write vv_results_3d.json: {e}"))?;
+
+    if results.iter().all(|r| r.passed) {
+        Ok(())
+    } else {
+        Err("one or more 3D V&V benchmarks failed".to_string())
+    }
+}
+
 fn main() {
     let cmd = match parse_args(env::args()) {
         Ok(c) => c,
@@ -471,6 +761,10 @@ fn main() {
             Ok(())
         }
         Command::Validate => cmd_validate(),
+        Command::Vv3D {
+            prefer_gpu,
+            out_dir,
+        } => cmd_vv_3d(prefer_gpu, &out_dir),
         Command::InitCase { preset, out_path } => cmd_init_case(&preset, &out_path),
         Command::Run {
             case_path,
@@ -585,5 +879,44 @@ mod tests {
         assert!(vtk.contains("VECTORS velocity float"));
         assert!(vtk.contains("SCALARS speed float 1"));
         assert!(vtk.contains("SCALARS solid int 1"));
+    }
+
+    #[test]
+    fn parses_vv_3d_flags_and_formats_surface_vtk() {
+        let cmd = parse_args(
+            ["vortex", "vv-3d", "--cpu", "--out", "out_vv"].map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd,
+            Command::Vv3D {
+                prefer_gpu: false,
+                out_dir: PathBuf::from("out_vv"),
+            }
+        );
+
+        let surf = SurfaceField3D {
+            step: 10,
+            p_inf: 0.0,
+            q_inf: 0.0018,
+            cd: 1.05,
+            cl: 0.01,
+            cz: 0.0,
+            samples: vec![vortex_ir::SurfaceSample3D {
+                x: 0.5,
+                y: 0.5,
+                z: 0.5,
+                nx: -1.0,
+                ny: 0.0,
+                nz: 0.0,
+                area: 0.01,
+                pressure: 0.001,
+                cp: 0.55,
+            }],
+        };
+        let vtk = format_surface_vtk_3d(&surf);
+        assert!(vtk.contains("DATASET POLYDATA"));
+        assert!(vtk.contains("POINTS 1 float"));
+        assert!(vtk.contains("SCALARS cp float 1"));
     }
 }

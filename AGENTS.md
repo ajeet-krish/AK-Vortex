@@ -41,6 +41,7 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 | Rust 5 | Beta and cutover (delete cf-desktop) | Superseded by AK-Vortex 3.0 |
 | v3 Phase 0 | Repo reset to pure-Rust solver + `vortex-cli` | **Completed** |
 | v3 Phase 1 | 3D D3Q19 GPU/CPU regularized LBM + LES + VTK | **Completed** |
+| v3 Phase 2 | 3D STL voxelizer, surface Cp extractor, and 3D V&V suite | **Completed** |
 
 ### Solver & CLI Status (AK-Vortex 3.0)
 

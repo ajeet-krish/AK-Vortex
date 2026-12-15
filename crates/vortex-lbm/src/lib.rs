@@ -6,6 +6,8 @@ pub mod gpu_solver;
 pub mod gpu_solver_3d;
 pub mod lattice;
 pub mod lattice3d;
+pub mod surface3d;
+pub mod voxelizer;
 
 use vortex_ir::{CaseDocument, FieldSnapshot, FieldSnapshot3D, SolverTelemetry};
 
@@ -15,6 +17,7 @@ pub use cpu_solver::CpuLbmSolver;
 pub use cpu_solver_3d::CpuLbmSolver3D;
 pub use gpu_solver::GpuLbmSolver;
 pub use gpu_solver_3d::GpuLbmSolver3D;
+pub use surface3d::extract_surface_3d;
 
 pub enum LbmEngine3D {
     Gpu(GpuLbmSolver3D),

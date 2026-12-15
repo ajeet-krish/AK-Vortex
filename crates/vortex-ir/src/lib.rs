@@ -13,7 +13,10 @@ pub use case::{
     safe_case_token, CaseDocument, Dimension, DomainGrid, FluidParams, InletProfile, SolverBackend,
     WallTreatment,
 };
-pub use field::{Colormap, FieldKind, FieldSnapshot, FieldSnapshot3D, SolverTelemetry};
+pub use field::{
+    Colormap, FieldKind, FieldSnapshot, FieldSnapshot3D, SolverTelemetry, SurfaceField3D,
+    SurfaceSample3D,
+};
 pub use geometry::{
     generate_naca4_points, GeometryEntity, GeometryKind, MeshFormat, Point2, Point3,
 };

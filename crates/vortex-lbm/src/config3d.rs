@@ -1,4 +1,8 @@
-use vortex_ir::{BoundaryKind, CaseDocument, GeometryKind, WallTreatment};
+use vortex_ir::{
+    parse_stl_bytes, BoundaryKind, CaseDocument, GeometryKind, MeshFormat, WallTreatment,
+};
+
+use crate::voxelizer::{compute_mask_metrics, voxelize_stl_triangles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseMode3D {
@@ -100,6 +104,28 @@ impl LbmConfig3D {
                                     solid_mask[idx] = 1;
                                 }
                             }
+                        }
+                    }
+                }
+                GeometryKind::MeshFile {
+                    path,
+                    format: MeshFormat::Stl,
+                } => {
+                    if let Ok(bytes) = std::fs::read(path) {
+                        if let Ok(geom) = parse_stl_bytes(path, &bytes) {
+                            voxelize_stl_triangles(
+                                &geom.triangles,
+                                nx,
+                                ny,
+                                nz,
+                                lx,
+                                ly,
+                                lz,
+                                &mut solid_mask,
+                            );
+                            let (cl, area) = compute_mask_metrics(&solid_mask, nx, ny, nz);
+                            char_length = cl;
+                            ref_area = area;
                         }
                     }
                 }
