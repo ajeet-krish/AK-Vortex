@@ -3,7 +3,7 @@
   "name": "3D Sphere STL Benchmark (Re=100)",
   "dimension": "D3",
   "backend": "GpuLbm",
-  "grid": { "nx": 128, "ny": 48, "nz": 48, "lx": 2.0, "ly": 1.0, "lz": 1.0 },
+  "grid": { "nx": 192, "ny": 80, "nz": 80, "lx": 2.0, "ly": 1.0, "lz": 1.0 },
   "fluid": { "reynolds": 100.0, "mach": 0.05, "gamma": 1.4, "t_ref": 300.0, "u_inflow": 0.06 },
   "geometry": [
     {

@@ -136,6 +136,12 @@ impl GpuLbmSolver3D {
             usage: wgpu::BufferUsages::STORAGE,
         });
 
+        let bouzidi_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("lbm3d-bouzidi-q"),
+            contents: bytemuck::cast_slice(&config.bouzidi_q),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+
         let macro_size = (n_cells * std::mem::size_of::<[f32; 4]>()) as u64;
         let macro_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("lbm3d-macro"),
@@ -207,6 +213,16 @@ impl GpuLbmSolver3D {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -249,6 +265,10 @@ impl GpuLbmSolver3D {
                     wgpu::BindGroupEntry {
                         binding: 4,
                         resource: macro_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: bouzidi_buf.as_entire_binding(),
                     },
                 ],
             })

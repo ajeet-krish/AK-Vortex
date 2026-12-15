@@ -20,8 +20,8 @@ export const DuctedFanPage: React.FC = () => {
       <StudyMetadataStrip
         cadFile="cad/ducted_fan_shroud.stl"
         caseFile="cases/3d_ducted_fan_shroud.json"
-        meshSummary="160 x 64 x 64 (655,360 cells)"
-        solverSummary="GPU-LBM-3D (Metal, 4,526 ms)"
+        meshSummary="224 x 88 x 88 (1,734,656 cells)"
+        solverSummary="GPU-LBM-3D (Metal + Bouzidi, 11,145 ms)"
       />
 
       <ReportSection number="3.1" title="Internal Throat Acceleration & Symmetry">
@@ -75,11 +75,11 @@ export const DuctedFanPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
-          { metric: 'Domain Grid / Backend', value: '160x64x64 (Metal GPU)', notes: '655,360 cells solved in 4,526 ms' },
-          { metric: 'Voxelized Solid / Surface Faces', value: '15,676 / 11,944', notes: 'Bellmouth shroud + hub + 4 radial stator struts' },
-          { metric: 'Drag Coefficient (Cd)', value: '0.7469', notes: 'Combined shroud, hub, and strut form drag' },
-          { metric: 'Lift Coefficient (Cl)', value: '0.0000', notes: 'Exact zero net lift confirms axisymmetric symmetry' },
-          { metric: 'Max Flow Speed', value: '0.0923 (1.54x U_inf)', notes: 'Venturi acceleration inside the shroud throat' },
+          { metric: 'Domain Grid / Backend', value: '224x88x88 (Metal GPU)', notes: '1,734,656 cells solved in 11,145 ms' },
+          { metric: 'Voxelized Solid / Surface Faces', value: '44,450 / 22,324', notes: 'OpenCASCADE bellmouth shroud + hub + 4 radial stator struts' },
+          { metric: 'Drag Coefficient (Cd)', value: '0.2813', notes: 'Low streamlined shroud drag with Bouzidi curved wall treatment' },
+          { metric: 'Lift Coefficient (Cl)', value: '0.0005', notes: 'Near-zero net lift confirms axisymmetric symmetry' },
+          { metric: 'Max Flow Speed', value: '0.0921 (1.54x U_inf)', notes: 'Venturi acceleration inside the shroud throat' },
         ]}
       />
     </MonographChapter>

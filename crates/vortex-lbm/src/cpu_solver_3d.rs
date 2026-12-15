@@ -137,6 +137,7 @@ impl CpuLbmSolver3D {
 
         let f_in = &self.f;
         let solid = &self.config.solid_mask;
+        let bouzidi_q = &self.config.bouzidi_q;
 
         // Per-cell output packed into a temporary Vec<(idx_unused, [f32; 4], [f32; 19])>
         // would allocate per step; instead compute into macro + f_next slices.
@@ -188,7 +189,42 @@ impl CpuLbmSolver3D {
                         } else {
                             let sidx = ((sz as usize) * ny + (sy as usize)) * nx + (sx as usize);
                             if solid[sidx] != 0 {
-                                pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                                let q = bouzidi_q[i * n_cells + idx];
+                                if q > 0.0 {
+                                    let fx = x as i32 + CX3[i];
+                                    let fy = y as i32 + CY3[i];
+                                    let fz = z as i32 + CZ3[i];
+                                    if fx >= 0
+                                        && fx < nx as i32
+                                        && fy >= 0
+                                        && fy < ny as i32
+                                        && fz >= 0
+                                        && fz < nz as i32
+                                    {
+                                        let fidx = ((fz as usize) * ny + (fy as usize)) * nx
+                                            + (fx as usize);
+                                        if solid[fidx] == 0 {
+                                            if q < 0.5 {
+                                                pop[i] = (2.0 * q * f_in[OPPOSITE3[i] * n_cells + idx]
+                                                    + (1.0 - 2.0 * q)
+                                                        * f_in[OPPOSITE3[i] * n_cells + fidx])
+                                                    .max(0.0);
+                                            } else {
+                                                pop[i] = ((0.5 / q)
+                                                    * f_in[OPPOSITE3[i] * n_cells + idx]
+                                                    + ((2.0 * q - 1.0) / (2.0 * q))
+                                                        * f_in[i * n_cells + idx])
+                                                    .max(0.0);
+                                            }
+                                        } else {
+                                            pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                                        }
+                                    } else {
+                                        pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                                    }
+                                } else {
+                                    pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                                }
                             } else {
                                 pop[i] = f_in[i * n_cells + sidx];
                             }
@@ -213,7 +249,42 @@ impl CpuLbmSolver3D {
                     } else {
                         let sidx = ((sz as usize) * ny + (sy as usize)) * nx + (sx as usize);
                         if solid[sidx] != 0 {
-                            pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                            let q = bouzidi_q[i * n_cells + idx];
+                            if q > 0.0 {
+                                let fx = x as i32 + CX3[i];
+                                let fy = y as i32 + CY3[i];
+                                let fz = z as i32 + CZ3[i];
+                                if fx >= 0
+                                    && fx < nx as i32
+                                    && fy >= 0
+                                    && fy < ny as i32
+                                    && fz >= 0
+                                    && fz < nz as i32
+                                {
+                                    let fidx =
+                                        ((fz as usize) * ny + (fy as usize)) * nx + (fx as usize);
+                                    if solid[fidx] == 0 {
+                                        if q < 0.5 {
+                                            pop[i] = (2.0 * q * f_in[OPPOSITE3[i] * n_cells + idx]
+                                                + (1.0 - 2.0 * q)
+                                                    * f_in[OPPOSITE3[i] * n_cells + fidx])
+                                                .max(0.0);
+                                        } else {
+                                            pop[i] = ((0.5 / q)
+                                                * f_in[OPPOSITE3[i] * n_cells + idx]
+                                                + ((2.0 * q - 1.0) / (2.0 * q))
+                                                    * f_in[i * n_cells + idx])
+                                                .max(0.0);
+                                        }
+                                    } else {
+                                        pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                                    }
+                                } else {
+                                    pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                                }
+                            } else {
+                                pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
+                            }
                         } else {
                             pop[i] = f_in[i * n_cells + sidx];
                         }

@@ -107,14 +107,18 @@ def make_uav_wing_winglet() -> np.ndarray:
     Swept, tapered NACA 2412 UAV wing with upturned blended winglet.
     Domain: 2.5 x 1.0 x 1.2
     """
-    base_2d = rotate_2d(naca4_section(0.02, 0.4, 0.14, 1.0, n_pts=28), aoa_deg=6.0, pivot_x=0.25)
+    base_2d = rotate_2d(naca4_section(0.02, 0.4, 0.14, 1.0, n_pts=48), aoa_deg=6.0, pivot_x=0.25)
     # Spanwise stations: (z, scale_chord, x_offset, y_offset)
     stations = [
         (0.24, 0.38, 0.50, 0.48),
-        (0.45, 0.33, 0.54, 0.48),
+        (0.35, 0.355, 0.52, 0.48),
+        (0.46, 0.33, 0.54, 0.48),
+        (0.57, 0.30, 0.565, 0.48),
         (0.68, 0.27, 0.59, 0.48),
+        (0.77, 0.245, 0.61, 0.483),
         (0.86, 0.22, 0.63, 0.49),
-        (0.92, 0.19, 0.65, 0.53),
+        (0.90, 0.20, 0.642, 0.515),
+        (0.93, 0.18, 0.655, 0.555),
         (0.95, 0.16, 0.67, 0.62),
     ]
     sections = []
@@ -155,25 +159,24 @@ def make_rear_wing_drs(flap_aoa_deg: float) -> np.ndarray:
     z_left, z_right = 0.22, 0.78
 
     # Inverted NACA 4415 mainplane (negative y-camber for downforce)
-    main_raw = naca4_section(0.04, 0.4, 0.15, 0.34, n_pts=24)
+    main_raw = naca4_section(0.04, 0.4, 0.15, 0.34, n_pts=44)
     main_raw[:, 1] = -main_raw[:, 1]
     main_2d = rotate_2d(main_raw, aoa_deg=-8.0, pivot_x=0.10)
     main_2d[:, 0] += 0.58
     main_2d[:, 1] += 0.48
+    zs_wing = np.linspace(z_left, z_right, 10)
     main_tris = loft_closed_sections([
-        np.column_stack([main_2d[:, 0], main_2d[:, 1], np.full(len(main_2d), z_left)]),
-        np.column_stack([main_2d[:, 0], main_2d[:, 1], np.full(len(main_2d), z_right)]),
+        np.column_stack([main_2d[:, 0], main_2d[:, 1], np.full(len(main_2d), zv)]) for zv in zs_wing
     ])
 
     # Upper slotted DRS flap
-    flap_raw = naca4_section(0.03, 0.4, 0.14, 0.22, n_pts=20)
+    flap_raw = naca4_section(0.03, 0.4, 0.14, 0.22, n_pts=36)
     flap_raw[:, 1] = -flap_raw[:, 1]
     flap_2d = rotate_2d(flap_raw, aoa_deg=-flap_aoa_deg, pivot_x=0.04)
     flap_2d[:, 0] += 0.88
     flap_2d[:, 1] += 0.58
     flap_tris = loft_closed_sections([
-        np.column_stack([flap_2d[:, 0], flap_2d[:, 1], np.full(len(flap_2d), z_left)]),
-        np.column_stack([flap_2d[:, 0], flap_2d[:, 1], np.full(len(flap_2d), z_right)]),
+        np.column_stack([flap_2d[:, 0], flap_2d[:, 1], np.full(len(flap_2d), zv)]) for zv in zs_wing
     ])
 
     # Endplates (left & right)
@@ -299,5 +302,3 @@ if __name__ == "__main__":
     write_binary_stl("cad/uav_wing_winglet.stl", make_uav_wing_winglet(), "UAV Wing with Winglet")
     write_binary_stl("cad/rear_wing_drs_closed.stl", make_rear_wing_drs(28.0), "Rear Wing DRS Closed")
     write_binary_stl("cad/rear_wing_drs_open.stl", make_rear_wing_drs(4.0), "Rear Wing DRS Open")
-    write_binary_stl("cad/ducted_fan_shroud.stl", make_ducted_fan_shroud(), "Ducted Fan Shroud")
-    write_binary_stl("cad/finned_actuator_housing.stl", make_finned_actuator_housing(), "Finned Actuator Housing")

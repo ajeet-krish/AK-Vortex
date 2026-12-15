@@ -403,6 +403,12 @@ export const CfdViewport: React.FC<{
         group.add(new THREE.Line(lGeo, lMat));
       }
     }
+
+    // 5. Freestream +X Direction Arrow
+    const arrowOrigin = new THREE.Vector3(-0.72, 0.24, 0.0);
+    const arrowDir = new THREE.Vector3(1, 0, 0);
+    const arrow = new THREE.ArrowHelper(arrowDir, arrowOrigin, 0.24, 0x1b4965, 0.06, 0.035);
+    group.add(arrow);
   }, [dataset, field, cmap, showSolid, showWire, showSlice, showStreams]);
 
   const resetView = () => {

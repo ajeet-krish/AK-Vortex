@@ -20,8 +20,8 @@ export const Benchmarks3DPage: React.FC = () => {
       <StudyMetadataStrip
         cadFile="sphere_d025.stl / ahmed_body_25deg.stl"
         caseFile="cases/bench_3d_*.json"
-        meshSummary="48^3 to 144x56x56"
-        solverSummary="GPU-LBM-3D (Metal, 0.7s to 2.6s)"
+        meshSummary="48^3 to 208x80x80"
+        solverSummary="GPU-LBM-3D (Metal + Bouzidi)"
       />
 
       <ReportSection number="7.1" title="3D Cubic Lid-Driven Cavity (Re = 100)">
@@ -102,8 +102,8 @@ export const Benchmarks3DPage: React.FC = () => {
         ]}
         rows={[
           { case: '3D Cubic Cavity (Re=100)', grid: '48x48x48', cd: 'n/a', cl: 'n/a', time: '708 ms' },
-          { case: '3D Sphere STL (Re=100)', grid: '128x48x48', cd: '0.6025', cl: '0.0000', time: '1,785 ms' },
-          { case: '3D Ahmed Body 25 deg (STL)', grid: '144x56x56', cd: '1.2921', cl: '0.8201', time: '2,632 ms' },
+          { case: '3D Sphere STL (Re=100)', grid: '192x80x80', cd: '0.6364', cl: '0.0000', time: '6,172 ms' },
+          { case: '3D Ahmed Body 25 deg (STL)', grid: '208x80x80', cd: '1.2254', cl: '0.3997', time: '6,742 ms' },
         ]}
       />
     </MonographChapter>

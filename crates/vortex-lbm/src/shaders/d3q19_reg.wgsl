@@ -18,6 +18,7 @@ struct Params3D {
 @group(0) @binding(2) var<storage, read_write> f_out: array<f32>;
 @group(0) @binding(3) var<storage, read> solid: array<u32>;
 @group(0) @binding(4) var<storage, read_write> macro_out: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> bouzidi_q: array<f32>;
 
 fn cx3(i: u32) -> i32 {
     switch i {
@@ -153,7 +154,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             } else {
                 let sidx = (u32(sz) * params.ny + u32(sy)) * params.nx + u32(sx);
                 if solid[sidx] != 0u {
-                    pop[i] = f_in[opp3(i) * n_cells + idx];
+                    let q = bouzidi_q[i * n_cells + idx];
+                    if q > 0.0 {
+                        let fx = i32(x) + cx3(i);
+                        let fy = i32(y) + cy3(i);
+                        let fz = i32(z) + cz3(i);
+                        if fx >= 0 && fx < i32(params.nx) && fy >= 0 && fy < i32(params.ny) && fz >= 0 && fz < i32(params.nz) {
+                            let fidx = (u32(fz) * params.ny + u32(fy)) * params.nx + u32(fx);
+                            if solid[fidx] == 0u {
+                                if q < 0.5 {
+                                    pop[i] = max(0.0, 2.0 * q * f_in[opp3(i) * n_cells + idx] + (1.0 - 2.0 * q) * f_in[opp3(i) * n_cells + fidx]);
+                                } else {
+                                    pop[i] = max(0.0, (0.5 / q) * f_in[opp3(i) * n_cells + idx] + ((2.0 * q - 1.0) / (2.0 * q)) * f_in[i * n_cells + idx]);
+                                }
+                            } else {
+                                pop[i] = f_in[opp3(i) * n_cells + idx];
+                            }
+                        } else {
+                            pop[i] = f_in[opp3(i) * n_cells + idx];
+                        }
+                    } else {
+                        pop[i] = f_in[opp3(i) * n_cells + idx];
+                    }
                 } else {
                     pop[i] = f_in[i * n_cells + sidx];
                 }
@@ -179,7 +201,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             } else {
                 let sidx = (u32(sz) * params.ny + u32(sy)) * params.nx + u32(sx);
                 if solid[sidx] != 0u {
-                    pop[i] = f_in[opp3(i) * n_cells + idx];
+                    let q = bouzidi_q[i * n_cells + idx];
+                    if q > 0.0 {
+                        let fx = i32(x) + cx3(i);
+                        let fy = i32(y) + cy3(i);
+                        let fz = i32(z) + cz3(i);
+                        if fx >= 0 && fx < i32(params.nx) && fy >= 0 && fy < i32(params.ny) && fz >= 0 && fz < i32(params.nz) {
+                            let fidx = (u32(fz) * params.ny + u32(fy)) * params.nx + u32(fx);
+                            if solid[fidx] == 0u {
+                                if q < 0.5 {
+                                    pop[i] = max(0.0, 2.0 * q * f_in[opp3(i) * n_cells + idx] + (1.0 - 2.0 * q) * f_in[opp3(i) * n_cells + fidx]);
+                                } else {
+                                    pop[i] = max(0.0, (0.5 / q) * f_in[opp3(i) * n_cells + idx] + ((2.0 * q - 1.0) / (2.0 * q)) * f_in[i * n_cells + idx]);
+                                }
+                            } else {
+                                pop[i] = f_in[opp3(i) * n_cells + idx];
+                            }
+                        } else {
+                            pop[i] = f_in[opp3(i) * n_cells + idx];
+                        }
+                    } else {
+                        pop[i] = f_in[opp3(i) * n_cells + idx];
+                    }
                 } else {
                     pop[i] = f_in[i * n_cells + sidx];
                 }

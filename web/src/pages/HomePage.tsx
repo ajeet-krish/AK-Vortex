@@ -10,8 +10,8 @@ const HARDWARE_CASES = [
     tag: 'Aerospace / UAV',
     title: '3D Swept UAV Wing with Winglet',
     img: './assets/images/cases3d/3d_uav_wing_winglet_velocity.png',
-    desc: 'Swept, tapered NACA 2412 wing at 6 deg angle of attack with a blended upturned winglet on a 160x64x72 grid (737k cells).',
-    metrics: 'Cd = 0.7231 | Cl = +1.4601 | 5,146 ms',
+    desc: 'Swept, tapered NACA 2412 wing at 6 deg angle of attack with a blended upturned winglet on a 224x88x96 grid (1.89M cells).',
+    metrics: 'Cd = 0.7447 | Cl = +2.3978 | 11,646 ms',
   },
   {
     chapter: '02',
@@ -19,8 +19,8 @@ const HARDWARE_CASES = [
     tag: 'Automotive / Motorsport',
     title: 'Motorsport Rear Wing & DRS Flap',
     img: './assets/images/cases3d/3d_rear_wing_drs_closed_velocity.png',
-    desc: 'Dual-element inverted cambered rear wing with endplates comparing DRS Closed (28 deg flap) vs. DRS Open (4 deg flap) on 160x64x64.',
-    metrics: 'Cl = -2.3593 -> -1.8645 | -21.0% downforce',
+    desc: 'Dual-element inverted cambered rear wing with endplates comparing DRS Closed (28 deg flap) vs. DRS Open (4 deg flap) on 224x88x88.',
+    metrics: 'Cl = -2.5445 -> -1.8929 | -25.6% downforce',
   },
   {
     chapter: '03',
@@ -28,8 +28,8 @@ const HARDWARE_CASES = [
     tag: 'Turbomachinery / Propulsors',
     title: '3D Ducted Fan Shroud & Stators',
     img: './assets/images/cases3d/3d_ducted_fan_shroud_velocity.png',
-    desc: 'Axisymmetric bellmouth inlet shroud, central nosecone hub, and four radial stator struts on a 160x64x64 grid (655k cells).',
-    metrics: 'Cd = 0.7469 | Cl = 0.0000 | 4,526 ms',
+    desc: 'OpenCASCADE bellmouth inlet shroud, central nosecone hub, and four radial stator struts on a 224x88x88 grid (1.73M cells).',
+    metrics: 'Cd = 0.2813 | Cl = 0.0005 | 11,145 ms',
   },
   {
     chapter: '04',
@@ -37,8 +37,8 @@ const HARDWARE_CASES = [
     tag: 'Robotics / Cooling',
     title: '3D Finned Robotics Actuator Housing',
     img: './assets/images/cases3d/3d_finned_actuator_velocity.png',
-    desc: 'Cylindrical robot joint actuator shell with six radial aluminum cooling fins in crossflow (Re = 800, 160x64x64 grid).',
-    metrics: 'Cd = 1.8321 | 8,680 faces | 4,535 ms',
+    desc: 'Cylindrical robot joint actuator shell with six radial aluminum cooling fins in crossflow (Re = 800, 224x88x88 grid).',
+    metrics: 'Cd = 1.8313 | 13,058 faces | 10,483 ms',
   },
   {
     chapter: '05',
@@ -46,8 +46,8 @@ const HARDWARE_CASES = [
     tag: 'High-Mach / Compressible FVM',
     title: 'Supersonic Titanium Grid Fin (Ma=2.5)',
     img: './assets/images/cases3d/3d_titanium_grid_fin_m25_velocity.png',
-    desc: '9-cell aerospace titanium lattice fin at Mach 2.5 solved with 3D HLLC + MUSCL + SSP-RK2 compressible Euler (112x56x56).',
-    metrics: 'Cd = 1.5473 | Cl = +0.1391 | 2,897 ms',
+    desc: '9-cell aerospace titanium lattice fin at Mach 2.5 solved with 3D HLLC + MUSCL + SSP-RK2 compressible Euler (144x68x68).',
+    metrics: 'Cd = 1.6707 | Cl = +0.1380 | 4,765 ms',
   },
 ];
 
@@ -94,7 +94,7 @@ export const HomePage: React.FC = () => {
 
         <div className="mt-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
-            { label: 'Incompressible Core', value: 'D3Q19 Metal GPU', sub: '~4.5s / 737k cells' },
+            { label: 'Incompressible Core', value: 'D3Q19 + Bouzidi', sub: '~10s / 1.89M cells (Metal)' },
             { label: 'Compressible Core', value: '3D HLLC + MUSCL', sub: 'SSP-RK2 Euler (Ma 2.5)' },
             { label: 'Verified Unit Tests', value: '37 Passing', sub: '2D + 3D + Shock Tube' },
             { label: '3D Hardware Studies', value: '5 Configurations', sub: 'Aero, Auto, Prop, Space' },

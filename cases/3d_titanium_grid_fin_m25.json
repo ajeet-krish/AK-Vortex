@@ -3,7 +3,7 @@
   "name": "3D Supersonic Titanium Grid Fin (Ma=2.5)",
   "dimension": "D3",
   "backend": "CompressibleFvm",
-  "grid": { "nx": 112, "ny": 56, "nz": 56, "lx": 2.4, "ly": 1.0, "lz": 1.0 },
+  "grid": { "nx": 144, "ny": 68, "nz": 68, "lx": 2.4, "ly": 1.0, "lz": 1.0 },
   "fluid": { "reynolds": 1000000.0, "mach": 2.5, "gamma": 1.4, "t_ref": 288.15, "u_inflow": 2.5 },
   "geometry": [
     {

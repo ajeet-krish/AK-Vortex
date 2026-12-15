@@ -323,6 +323,38 @@ fn format_surface_vtk_3d(surf: &SurfaceField3D) -> String {
     out
 }
 
+fn write_snapshot_3d_bin(path: &Path, snap: &FieldSnapshot3D) -> Result<(), String> {
+    use std::io::Write;
+    let file = fs::File::create(path)
+        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let mut w = std::io::BufWriter::new(file);
+    w.write_all(b"V3D1").map_err(|e| e.to_string())?;
+    w.write_all(&snap.nx.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&snap.ny.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&snap.nz.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&snap.step.to_le_bytes()).map_err(|e| e.to_string())?;
+    for slice in [&snap.u, &snap.v, &snap.w, &snap.speed, &snap.rho, &snap.pressure] {
+        for &val in slice {
+            w.write_all(&val.to_le_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    w.write_all(&snap.solid).map_err(|e| e.to_string())?;
+    w.flush().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn write_f32_bin(path: &Path, data: &[f32]) -> Result<(), String> {
+    use std::io::Write;
+    let file = fs::File::create(path)
+        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let mut w = std::io::BufWriter::new(file);
+    for &val in data {
+        w.write_all(&val.to_le_bytes()).map_err(|e| e.to_string())?;
+    }
+    w.flush().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn write_vtk_scalar(out: &mut String, name: &str, data: &[f32], n_points: usize) {
     let _ = writeln!(out, "SCALARS {name} float 1");
     let _ = writeln!(out, "LOOKUP_TABLE default");
@@ -423,24 +455,30 @@ fn cmd_run(
 
             let snap = solver.snapshot_3d();
             let mach_arr = solver.mach_field();
+            let n_cells = (snap.nx as usize) * (snap.ny as usize) * (snap.nz as usize);
 
-            let snap_path = target_dir.join("snapshot_3d.json");
-            let snap_json = serde_json::to_string(&snap)
-                .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
-            fs::write(&snap_path, snap_json)
-                .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
+            write_snapshot_3d_bin(&target_dir.join("snapshot_3d.bin"), &snap)?;
+            write_f32_bin(&target_dir.join("mach_3d.bin"), &mach_arr)?;
 
-            let mach_path = target_dir.join("mach_3d.json");
-            let mach_json = serde_json::to_string(&mach_arr)
-                .map_err(|e| format!("failed to serialize mach_3d.json: {e}"))?;
-            fs::write(&mach_path, mach_json)
-                .map_err(|e| format!("failed to write {}: {e}", mach_path.display()))?;
+            if n_cells <= 150_000 {
+                let snap_path = target_dir.join("snapshot_3d.json");
+                let snap_json = serde_json::to_string(&snap)
+                    .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
+                fs::write(&snap_path, snap_json)
+                    .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
 
-            let mut vtk_text = format_vtk_structured_points_3d(&snap);
-            write_vtk_scalar(&mut vtk_text, "mach", &mach_arr, mach_arr.len());
-            let vtk_path = target_dir.join("field.vtk");
-            fs::write(&vtk_path, vtk_text)
-                .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+                let mach_path = target_dir.join("mach_3d.json");
+                let mach_json = serde_json::to_string(&mach_arr)
+                    .map_err(|e| format!("failed to serialize mach_3d.json: {e}"))?;
+                fs::write(&mach_path, mach_json)
+                    .map_err(|e| format!("failed to write {}: {e}", mach_path.display()))?;
+
+                let mut vtk_text = format_vtk_structured_points_3d(&snap);
+                write_vtk_scalar(&mut vtk_text, "mach", &mach_arr, mach_arr.len());
+                let vtk_path = target_dir.join("field.vtk");
+                fs::write(&vtk_path, vtk_text)
+                    .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+            }
 
             if snap.solid.iter().any(|&s| s != 0) {
                 let surf = solver.surface_cp();
@@ -475,16 +513,21 @@ fn cmd_run(
                 }
             }
             let snap = engine.snapshot_3d();
-            let snap_path = target_dir.join("snapshot_3d.json");
-            let snap_json = serde_json::to_string(&snap)
-                .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
-            fs::write(&snap_path, snap_json)
-                .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
+            let n_cells = (snap.nx as usize) * (snap.ny as usize) * (snap.nz as usize);
+            write_snapshot_3d_bin(&target_dir.join("snapshot_3d.bin"), &snap)?;
 
-            let vtk_path = target_dir.join("field.vtk");
-            let vtk_text = format_vtk_structured_points_3d(&snap);
-            fs::write(&vtk_path, vtk_text)
-                .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+            if n_cells <= 150_000 {
+                let snap_path = target_dir.join("snapshot_3d.json");
+                let snap_json = serde_json::to_string(&snap)
+                    .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
+                fs::write(&snap_path, snap_json)
+                    .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
+
+                let vtk_path = target_dir.join("field.vtk");
+                let vtk_text = format_vtk_structured_points_3d(&snap);
+                fs::write(&vtk_path, vtk_text)
+                    .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+            }
 
             if snap.solid.iter().any(|&s| s != 0) {
                 let cfg3d = LbmConfig3D::from_case(&case);

@@ -2,7 +2,8 @@ use vortex_ir::{
     parse_stl_bytes, BoundaryKind, CaseDocument, GeometryKind, MeshFormat, WallTreatment,
 };
 
-use crate::voxelizer::{compute_mask_metrics, voxelize_stl_triangles};
+use crate::lattice3d::NUM_DIRS_3D;
+use crate::voxelizer::{compute_bouzidi_q, compute_mask_metrics, voxelize_stl_triangles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseMode3D {
@@ -22,6 +23,7 @@ pub struct LbmConfig3D {
     pub cs_smagorinsky: f32,
     pub mode: CaseMode3D,
     pub solid_mask: Vec<u8>,
+    pub bouzidi_q: Vec<f32>,
     pub char_length: f32,
     pub ref_area: f32,
     pub free_slip_sides: bool,
@@ -54,6 +56,7 @@ impl LbmConfig3D {
 
         let mut char_length = (ny as f32) * 0.25;
         let mut ref_area = (ny as f32) * (nz as f32) * 0.1;
+        let mut bouzidi_q = vec![-1.0f32; NUM_DIRS_3D * n_cells];
 
         for ent in &case.geometry {
             if !ent.visible {
@@ -126,6 +129,16 @@ impl LbmConfig3D {
                             let (cl, area) = compute_mask_metrics(&solid_mask, nx, ny, nz);
                             char_length = cl;
                             ref_area = area;
+                            bouzidi_q = compute_bouzidi_q(
+                                &geom.triangles,
+                                &solid_mask,
+                                nx,
+                                ny,
+                                nz,
+                                lx,
+                                ly,
+                                lz,
+                            );
                         }
                     }
                 }
@@ -159,6 +172,7 @@ impl LbmConfig3D {
             cs_smagorinsky: 0.14,
             mode,
             solid_mask,
+            bouzidi_q,
             char_length,
             ref_area,
             free_slip_sides: case.wall_treatment == WallTreatment::FreeSlip,

@@ -20,8 +20,8 @@ export const FinnedActuatorPage: React.FC = () => {
       <StudyMetadataStrip
         cadFile="cad/finned_actuator_housing.stl"
         caseFile="cases/3d_finned_actuator.json"
-        meshSummary="160 x 64 x 64 (655,360 cells)"
-        solverSummary="GPU-LBM-3D (Metal, 4,535 ms)"
+        meshSummary="224 x 88 x 88 (1,734,656 cells)"
+        solverSummary="GPU-LBM-3D (Metal + Bouzidi, 10,483 ms)"
       />
 
       <ReportSection number="4.1" title="Crossflow Separation & Cooling Fin Channels">
@@ -75,11 +75,11 @@ export const FinnedActuatorPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
-          { metric: 'Domain Grid / Backend', value: '160x64x64 (Metal GPU)', notes: '655,360 cells solved in 4,535 ms' },
-          { metric: 'Voxelized Solid / Surface Faces', value: '13,112 / 8,680', notes: 'Cylindrical core + 6 radial cooling fins' },
-          { metric: 'Drag Coefficient (Cd)', value: '1.8321', notes: 'High bluff-body drag across radial fins' },
-          { metric: 'Lift Coefficient (Cl)', value: '0.0000', notes: 'Zero net lift due to top-bottom fin symmetry' },
-          { metric: 'Max Flow Speed', value: '0.1020 (1.70x U_inf)', notes: 'Peak acceleration over upper and lower fin tips' },
+          { metric: 'Domain Grid / Backend', value: '224x88x88 (Metal GPU)', notes: '1,734,656 cells solved in 10,483 ms' },
+          { metric: 'Voxelized Solid / Surface Faces', value: '37,953 / 13,058', notes: 'OpenCASCADE cylindrical core + 6 radial cooling fins' },
+          { metric: 'Drag Coefficient (Cd)', value: '1.8313', notes: 'High bluff-body drag across radial fins' },
+          { metric: 'Lift Coefficient (Cl)', value: '-0.0003', notes: 'Near-zero net lift due to top-bottom fin symmetry' },
+          { metric: 'Max Flow Speed', value: '0.1036 (1.73x U_inf)', notes: 'Peak acceleration over upper and lower fin tips' },
         ]}
       />
     </MonographChapter>

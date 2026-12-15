@@ -145,6 +145,214 @@ pub fn compute_mask_metrics(solid_mask: &[u8], nx: u32, ny: u32, nz: u32) -> (f3
     (char_len, (frontal_area as f32).max(1.0))
 }
 
+#[derive(Clone, Copy)]
+struct TriBbox3D {
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    min_z: f64,
+    max_z: f64,
+    tri: [Point3; 3],
+}
+
+#[inline]
+fn ray_triangle_t(
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    tri: &[Point3; 3],
+) -> Option<f64> {
+    let [v0, v1, v2] = *tri;
+    let e1x = v1.x - v0.x;
+    let e1y = v1.y - v0.y;
+    let e1z = v1.z - v0.z;
+    let e2x = v2.x - v0.x;
+    let e2y = v2.y - v0.y;
+    let e2z = v2.z - v0.z;
+
+    let hx = dy * e2z - dz * e2y;
+    let hy = dz * e2x - dx * e2z;
+    let hz = dx * e2y - dy * e2x;
+    let a = e1x * hx + e1y * hy + e1z * hz;
+    if a.abs() < 1e-12 {
+        return None;
+    }
+    let f = 1.0 / a;
+    let sx = ox - v0.x;
+    let sy = oy - v0.y;
+    let sz = oz - v0.z;
+    let u = f * (sx * hx + sy * hy + sz * hz);
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let qx = sy * e1z - sz * e1y;
+    let qy = sz * e1x - sx * e1z;
+    let qz = sx * e1y - sy * e1x;
+    let v = f * (dx * qx + dy * qy + dz * qz);
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = f * (e2x * qx + e2y * qy + e2z * qz);
+    if t >= 0.0 {
+        Some(t)
+    } else {
+        None
+    }
+}
+
+/// Computes sub-grid Bouzidi wall distance fractions `q in [0.02, 0.98]` (SoA `19 * n_cells`)
+/// for every fluid-to-solid boundary link using Moller-Trumbore ray-triangle intersections.
+pub fn compute_bouzidi_q(
+    triangles: &[[Point3; 3]],
+    solid_mask: &[u8],
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> Vec<f32> {
+    use crate::lattice3d::{CX3, CY3, CZ3, NUM_DIRS_3D};
+
+    let nx_u = nx as usize;
+    let ny_u = ny as usize;
+    let nz_u = nz as usize;
+    let n_cells = nx_u * ny_u * nz_u;
+    let mut q_arr = vec![-1.0f32; NUM_DIRS_3D * n_cells];
+    if triangles.is_empty() {
+        return q_arr;
+    }
+
+    let dx = lx / (nx as f64);
+    let dy = ly / (ny as f64);
+    let dz = lz / (nz as f64);
+
+    let boxes: Vec<TriBbox3D> = triangles
+        .iter()
+        .map(|&tri| TriBbox3D {
+            min_x: tri[0].x.min(tri[1].x).min(tri[2].x),
+            max_x: tri[0].x.max(tri[1].x).max(tri[2].x),
+            min_y: tri[0].y.min(tri[1].y).min(tri[2].y),
+            max_y: tri[0].y.max(tri[1].y).max(tri[2].y),
+            min_z: tri[0].z.min(tri[1].z).min(tri[2].z),
+            max_z: tri[0].z.max(tri[1].z).max(tri[2].z),
+            tri,
+        })
+        .collect();
+
+    // Collect only boundary fluid cells that neighbor at least one solid cell
+    let boundary_cells: Vec<(usize, usize, usize, usize)> = (0..n_cells)
+        .into_par_iter()
+        .filter_map(|idx| {
+            if solid_mask[idx] != 0 {
+                return None;
+            }
+            let z = idx / (nx_u * ny_u);
+            let rem = idx % (nx_u * ny_u);
+            let y = rem / nx_u;
+            let x = rem % nx_u;
+            for i in 1..NUM_DIRS_3D {
+                let sx = x as i32 - CX3[i];
+                let sy = y as i32 - CY3[i];
+                let sz = z as i32 - CZ3[i];
+                if sx >= 0
+                    && sx < nx as i32
+                    && sy >= 0
+                    && sy < ny as i32
+                    && sz >= 0
+                    && sz < nz as i32
+                {
+                    let sidx = ((sz as usize) * ny_u + (sy as usize)) * nx_u + (sx as usize);
+                    if solid_mask[sidx] != 0 {
+                        return Some((idx, x, y, z));
+                    }
+                }
+            }
+            None
+        })
+        .collect();
+
+    let cell_results: Vec<(usize, [f32; NUM_DIRS_3D])> = boundary_cells
+        .into_par_iter()
+        .map(|(idx, x, y, z)| {
+            let mut qs = [-1.0f32; NUM_DIRS_3D];
+            let ox = ((x as f64) + 0.5) * dx;
+            let oy = ((y as f64) + 0.5) * dy;
+            let oz = ((z as f64) + 0.5) * dz;
+
+            for i in 1..NUM_DIRS_3D {
+                let sx = x as i32 - CX3[i];
+                let sy = y as i32 - CY3[i];
+                let sz = z as i32 - CZ3[i];
+                if sx < 0
+                    || sx >= nx as i32
+                    || sy < 0
+                    || sy >= ny as i32
+                    || sz < 0
+                    || sz >= nz as i32
+                {
+                    continue;
+                }
+                let sidx = ((sz as usize) * ny_u + (sy as usize)) * nx_u + (sx as usize);
+                if solid_mask[sidx] == 0 {
+                    continue;
+                }
+
+                // Cast ray from fluid cell toward solid neighbor (-c_i)
+                let rx = -(CX3[i] as f64) * dx;
+                let ry = -(CY3[i] as f64) * dy;
+                let rz = -(CZ3[i] as f64) * dz;
+                let bmin_x = ox.min(ox + rx) - 1e-6;
+                let bmax_x = ox.max(ox + rx) + 1e-6;
+                let bmin_y = oy.min(oy + ry) - 1e-6;
+                let bmax_y = oy.max(oy + ry) + 1e-6;
+                let bmin_z = oz.min(oz + rz) - 1e-6;
+                let bmax_z = oz.max(oz + rz) + 1e-6;
+
+                let mut best_t = 1.0f64;
+                let mut hit = false;
+                for tb in &boxes {
+                    if tb.max_x < bmin_x
+                        || tb.min_x > bmax_x
+                        || tb.max_y < bmin_y
+                        || tb.min_y > bmax_y
+                        || tb.max_z < bmin_z
+                        || tb.min_z > bmax_z
+                    {
+                        continue;
+                    }
+                    if let Some(t) = ray_triangle_t(ox, oy, oz, rx, ry, rz, &tb.tri) {
+                        if t <= best_t {
+                            best_t = t;
+                            hit = true;
+                        }
+                    }
+                }
+                qs[i] = if hit {
+                    (best_t as f32).clamp(0.02, 0.98)
+                } else {
+                    0.5
+                };
+            }
+            (idx, qs)
+        })
+        .collect();
+
+    for (idx, qs) in cell_results {
+        for i in 1..NUM_DIRS_3D {
+            if qs[i] > 0.0 {
+                q_arr[i * n_cells + idx] = qs[i];
+            }
+        }
+    }
+
+    q_arr
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

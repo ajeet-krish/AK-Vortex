@@ -20,13 +20,13 @@ export const RearWingDrsPage: React.FC = () => {
       <StudyMetadataStrip
         cadFile="cad/rear_wing_drs_closed.stl / _open.stl"
         caseFile="cases/3d_rear_wing_drs_*.json"
-        meshSummary="160 x 64 x 64 (655,360 cells)"
-        solverSummary="GPU-LBM-3D (Metal, 4,514 ms)"
+        meshSummary="224 x 88 x 88 (1,734,656 cells)"
+        solverSummary="GPU-LBM-3D (Metal + Bouzidi, 10,408 ms)"
       />
 
       <ReportSection number="2.1" title="Dual-Element Wing & Slot-Gap Physics">
         <MarginNote label="DRS Delta">
-          Opening the flap from 28 deg to 4 deg reduces downforce (-Cl) by 21.0% (from 2.3593 to 1.8645).
+          Opening the flap from 28 deg to 4 deg reduces downforce (-Cl) by 25.6% (from 2.5445 to 1.8929) and drag by 7.1%.
         </MarginNote>
         <p>
           Motorsport rear wings use a high-camber mainplane paired with a slotted upper flap and full-chord endplates to
@@ -81,8 +81,8 @@ export const RearWingDrsPage: React.FC = () => {
           { key: 'cd', header: 'Drag (Cd)', align: 'right', mono: true },
         ]}
         rows={[
-          { config: 'DRS Closed (28 deg flap)', time: '160x64x64 | 4,514 ms', faces: '7,948', df: '2.3593', cd: '1.1596' },
-          { config: 'DRS Open (4 deg flap)', time: '160x64x64 | 4,527 ms', faces: '7,736', df: '1.8645', cd: '1.2597' },
+          { config: 'DRS Closed (28 deg flap)', time: '224x88x88 | 10,408 ms', faces: '14,822', df: '2.5445', cd: '1.1321' },
+          { config: 'DRS Open (4 deg flap)', time: '224x88x88 | 10,415 ms', faces: '14,322', df: '1.8929', cd: '1.0514' },
         ]}
       />
     </MonographChapter>

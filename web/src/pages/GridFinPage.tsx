@@ -22,8 +22,8 @@ export const GridFinPage: React.FC = () => {
       <StudyMetadataStrip
         cadFile="cad/titanium_grid_fin.stl"
         caseFile="cases/3d_titanium_grid_fin_m25.json"
-        meshSummary="112 x 56 x 56 (351,232 cells)"
-        solverSummary="Compressible-FVM-3D (HLLC/MUSCL, 2,897 ms)"
+        meshSummary="144 x 68 x 68 (665,856 cells)"
+        solverSummary="Compressible-FVM-3D (HLLC/MUSCL, 4,765 ms)"
       />
 
       <ReportSection number="5.1" title="Supersonic Lattice Shock Physics">
@@ -83,11 +83,11 @@ export const GridFinPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
-          { metric: 'Domain Grid / Solver', value: '112x56x56 (HLLC/MUSCL)', notes: '351,232 cells solved in 2,897 ms' },
-          { metric: 'Voxelized Solid / Surface Faces', value: '7,248 / 7,884', notes: '9-cell titanium lattice frame + root shaft' },
-          { metric: 'Wave Drag Coefficient (Cd)', value: '1.5473', notes: 'Supersonic wave drag across leading lattice edges' },
-          { metric: 'Lift Coefficient (Cl)', value: '+0.1391', notes: 'Asymmetry from lower mounting shaft' },
-          { metric: 'Peak Speed (a_inf = 1.0)', value: '2.9799', notes: 'Local expansion acceleration downstream of fin ribs' },
+          { metric: 'Domain Grid / Solver', value: '144x68x68 (HLLC/MUSCL)', notes: '665,856 cells solved in 4,765 ms' },
+          { metric: 'Voxelized Solid / Surface Faces', value: '14,968 / 10,350', notes: 'OpenCASCADE 9-cell titanium lattice frame + root shaft' },
+          { metric: 'Wave Drag Coefficient (Cd)', value: '1.6707', notes: 'Supersonic wave drag across leading lattice edges' },
+          { metric: 'Lift Coefficient (Cl)', value: '+0.1380', notes: 'Asymmetry from lower mounting shaft' },
+          { metric: 'Peak Speed (a_inf = 1.0)', value: '3.0359', notes: 'Local expansion acceleration downstream of fin ribs' },
         ]}
       />
     </MonographChapter>
