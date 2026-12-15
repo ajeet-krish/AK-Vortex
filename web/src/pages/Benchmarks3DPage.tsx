@@ -6,7 +6,6 @@ import {
   MonographChapter,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 
@@ -17,13 +16,6 @@ export const Benchmarks3DPage: React.FC = () => {
       title="3D Incompressible Benchmarks"
       lead="To verify the D3Q19 Metal GPU solver and watertight STL voxelizer before running custom hardware studies, we benchmark three canonical 3D flows: the 3D cubic lid-driven cavity, flow past an STL sphere at Re = 100, and the 25-degree slant Ahmed automotive body."
     >
-      <StudyMetadataStrip
-        cadFile="sphere_d025.stl / ahmed_body_25deg.stl"
-        caseFile="cases/bench_3d_*.json"
-        meshSummary="48^3 to 208x80x80"
-        solverSummary="GPU-LBM-3D (Metal + Bouzidi)"
-      />
-
       <ReportSection number="7.1" title="3D Cubic Lid-Driven Cavity (Re = 100)">
         <MarginNote label="Parity">
           CPU vs. Metal GPU RMS velocity difference verified &lt; 1e-4 in automated unit tests.
@@ -52,9 +44,9 @@ export const Benchmarks3DPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/bench_3d_sphere_stl_re100_mesh.json"
           figureNumber="Figure 7.2"
-          caption="Interactive 3D view of the Sphere STL benchmark (Re=100): surface Cp, mid-plane flow slice, and 3D streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D view of the Sphere STL benchmark (Re=100): surface speed contour (toggleable to Surface Cp and Pressure), mid-plane flow slice, and 3D streamlines."
+          defaultField="speed"
+          defaultColormap="turbo"
         />
       </WideBand>
 
@@ -77,9 +69,9 @@ export const Benchmarks3DPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/bench_3d_ahmed_25deg_mesh.json"
           figureNumber="Figure 7.4"
-          caption="Interactive 3D view of the 25-degree slant Ahmed body: surface Cp, mid-plane slice, and 3D wake streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D view of the 25-degree slant Ahmed body: surface speed contour (toggleable to Surface Cp and Pressure), mid-plane slice, and 3D wake streamlines."
+          defaultField="speed"
+          defaultColormap="turbo"
         />
       </WideBand>
 
@@ -92,7 +84,7 @@ export const Benchmarks3DPage: React.FC = () => {
 
       <BooktabsTable
         tableNumber="Table 7.1"
-        caption="Tier 2 3D incompressible Metal GPU benchmark summary (1,000 steps each)."
+        caption="Tier 2 3D incompressible Metal GPU benchmark summary (1,000 steps each; cad/sphere_d025.stl, cad/ahmed_body_25deg.stl, cases/bench_3d_*.json)."
         columns={[
           { key: 'case', header: '3D Benchmark' },
           { key: 'grid', header: 'Grid', align: 'right', mono: true },

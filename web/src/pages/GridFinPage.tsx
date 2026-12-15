@@ -7,7 +7,6 @@ import {
   MathBlock,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 import { MathFormula } from '../components/MathFormula';
@@ -19,13 +18,6 @@ export const GridFinPage: React.FC = () => {
       title="3D Supersonic Titanium Grid Fin (Ma = 2.5)"
       lead="What happens when CrucibleFEA's titanium waffle grid fin hits Mach 2.5 supersonic flow? Using AK-Vortex's dedicated 3D Finite-Volume Euler solver (HLLC + MUSCL + SSP-RK2) on a 160x80x80 grid (1:1 physical meter scale), this study resolves bow-shock compression, cell-to-cell oblique shocks, and supersonic expansion jets."
     >
-      <StudyMetadataStrip
-        cadFile="cad/grid_fin.step (shared with CrucibleFEA)"
-        caseFile="cases/3d_titanium_grid_fin_m25.json"
-        meshSummary="160 x 80 x 80 (1,024,000 cells)"
-        solverSummary="Compressible-FVM-3D (HLLC/MUSCL, 8,540 ms)"
-      />
-
       <ReportSection number="5.1" title="Supersonic Lattice Shock Physics">
         <MarginNote label="FSI Target">
           Shared 1:1 physical-meter CAD (<code>cad/grid_fin.step</code> + <code>cad/grid_fin.msh</code> T10 structural mesh) from CrucibleFEA Chapter 07, rigid-body rotated <code>(x,y,z) {'->'} (z,x,y)</code> so the 50 mm waffle chord faces <code>+X</code> Mach 2.5 flow for Phase 5 one-way FSI coupling.
@@ -47,9 +39,9 @@ export const GridFinPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/3d_titanium_grid_fin_m25_mesh.json"
           figureNumber="Figure 5.1"
-          caption="Interactive 3D ParaView-style view of the Titanium Grid Fin at Ma=2.5: solid STL mesh with surface Cp, mid-plane Mach/Cp slice, and 3D supersonic streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D ParaView-style view of the Titanium Grid Fin at Ma=2.5: solid STL mesh with surface Mach contour (toggleable to Surface Cp and Pressure), mid-plane slice, and 3D supersonic streamlines."
+          defaultField="speed"
+          defaultColormap="inferno"
         />
       </WideBand>
 
@@ -83,6 +75,7 @@ export const GridFinPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', value: 'cad/grid_fin.step', notes: 'cases/3d_titanium_grid_fin_m25.json (shared OpenCASCADE geometry with CrucibleFEA)' },
           { metric: 'Domain Grid / Solver', value: '160x80x80 (HLLC/MUSCL)', notes: '1,024,000 cells (0.60 x 0.45 x 0.45 m) solved in 8,540 ms' },
           { metric: 'Voxelized Solid / Surface Faces', value: '7,785 / 16,220', notes: 'CrucibleFEA OpenCASCADE titanium lattice frame + root shaft (16,778 STL tris)' },
           { metric: 'Wave Drag Coefficient (Cd)', value: '1.4564', notes: 'Supersonic wave drag across leading lattice edges' },

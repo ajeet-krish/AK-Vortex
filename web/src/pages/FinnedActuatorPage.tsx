@@ -6,7 +6,6 @@ import {
   MonographChapter,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 
@@ -17,13 +16,6 @@ export const FinnedActuatorPage: React.FC = () => {
       title="3D Finned Robotics Actuator Housing in Crossflow"
       lead="How does forced cooling air flow around a finned humanoid or quadruped robot joint housing? This 160x64x64 Metal GPU study characterizes fin-tip jet acceleration, inter-fin recirculation, and bluff-body pressure drag at Re = 800."
     >
-      <StudyMetadataStrip
-        cadFile="cad/finned_actuator_housing.stl"
-        caseFile="cases/3d_finned_actuator.json"
-        meshSummary="224 x 88 x 88 (1,734,656 cells)"
-        solverSummary="GPU-LBM-3D (Metal + Bouzidi, 10,483 ms)"
-      />
-
       <ReportSection number="4.1" title="Crossflow Separation & Cooling Fin Channels">
         <MarginNote label="Robotics Context">
           Companion geometry to CrucibleFEA Chapter 05 (Humanoid Robot Joint Housing).
@@ -39,9 +31,9 @@ export const FinnedActuatorPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/3d_finned_actuator_mesh.json"
           figureNumber="Figure 4.1"
-          caption="Interactive 3D ParaView-style view of the 6-fin robotics actuator housing with surface Cp, mid-plane flow slice, and 3D streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D ParaView-style view of the 6-fin robotics actuator housing with surface speed contour (toggleable to Surface Cp and Pressure), mid-plane flow slice, and 3D streamlines."
+          defaultField="speed"
+          defaultColormap="turbo"
         />
       </WideBand>
 
@@ -75,6 +67,7 @@ export const FinnedActuatorPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', value: 'cad/finned_actuator_housing.stl', notes: 'cases/3d_finned_actuator.json (GPU-LBM-3D Metal + Bouzidi)' },
           { metric: 'Domain Grid / Backend', value: '224x88x88 (Metal GPU)', notes: '1,734,656 cells solved in 10,483 ms' },
           { metric: 'Voxelized Solid / Surface Faces', value: '37,953 / 13,058', notes: 'OpenCASCADE cylindrical core + 6 radial cooling fins' },
           { metric: 'Drag Coefficient (Cd)', value: '1.8313', notes: 'High bluff-body drag across radial fins' },

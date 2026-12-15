@@ -7,7 +7,6 @@ import {
   MathBlock,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 import { MathFormula } from '../components/MathFormula';
@@ -19,13 +18,6 @@ export const TeslaValvePage: React.FC = () => {
       title="3D Multi-Stage Tesla Valve Fluidic Diode"
       lead="Patented by Nikola Tesla in 1920, the valvular conduit achieves directional flow rectification with zero moving parts. Using AK-Vortex's Metal GPU D3Q19 LBM solver on a 224x88x64 internal duct grid (1.26M cells), we simulate a 3-stage 3D Tesla valve in forward and reverse flow to quantify internal pressure loss and fluidic diodicity."
     >
-      <StudyMetadataStrip
-        cadFile="cad/tesla_valve_forward.stl"
-        caseFile="cases/3d_tesla_valve_forward.json"
-        meshSummary="224 x 88 x 64 (1,261,568 cells)"
-        solverSummary="GPU-LBM-3D (Metal, 5,269 ms)"
-      />
-
       <ReportSection number="4.1" title="No-Moving-Parts Fluidic Rectification">
         <MarginNote label="Exact Mesh Parity">
           Both forward and reverse STL orientations voxelize to exactly 752,202 solid cells and 42,946 surface
@@ -85,6 +77,7 @@ export const TeslaValvePage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', fwd: 'tesla_valve_forward.stl', rev: 'tesla_valve_reverse.stl', notes: 'cases/3d_tesla_valve_*.json (224x88x64, 1,261,568 cells)' },
           { metric: 'Axial Pressure Drop dP (l.u.)', fwd: '0.043907', rev: '0.046140', notes: '+5.08% higher pressure loss in reverse direction' },
           { metric: 'Fluidic Diodicity (Di)', fwd: '1.000', rev: '1.0508', notes: 'dP_reverse / dP_forward > 1.0 confirms diode behavior' },
           { metric: 'Effective Drag (Cd)', fwd: '31.5075', rev: '33.4252', notes: '+6.09% higher internal momentum resistance in reverse' },

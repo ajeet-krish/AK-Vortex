@@ -5,7 +5,6 @@ import {
   MonographChapter,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
 } from '../components/ReportPrimitives';
 
 export const BenchmarksCompressiblePage: React.FC = () => {
@@ -15,13 +14,6 @@ export const BenchmarksCompressiblePage: React.FC = () => {
       title="3D Compressible Benchmarks & Master Scorecard"
       lead="To validate shock-capturing accuracy in vortex-compressible before simulating the Mach 2.5 Titanium Grid Fin, we test the HLLC + MUSCL + SSP-RK2 solver against the exact 1D Sod shock tube Riemann solution and a 3D Mach 2.0 sphere bow shock."
     >
-      <StudyMetadataStrip
-        cadFile="Analytic / Sphere r=0.14"
-        caseFile="cases/bench_3d_sphere_m20.json"
-        meshSummary="128x4x4 / 80x40x40"
-        solverSummary="Compressible-FVM-3D (HLLC/MUSCL)"
-      />
-
       <ReportSection number="8.1" title="Sod Shock Tube vs. Exact Riemann Solution (t = 0.20)">
         <MarginNote label="Exact Match">
           Shock front, contact discontinuity, and rarefaction fan match Toro's exact Riemann solver cleanly.
@@ -71,7 +63,7 @@ export const BenchmarksCompressiblePage: React.FC = () => {
 
       <BooktabsTable
         tableNumber="Table 8.1"
-        caption="Tier 3 compressible FVM verification summary."
+        caption="Tier 3 compressible FVM verification summary (HLLC/MUSCL; analytic / sphere r=0.14 m, cases/bench_3d_sphere_m20.json)."
         columns={[
           { key: 'test', header: 'Benchmark / Test' },
           { key: 'grid', header: 'Grid', align: 'right', mono: true },

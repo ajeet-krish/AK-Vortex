@@ -7,7 +7,6 @@ import {
   MathBlock,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 import { MathFormula } from '../components/MathFormula';
@@ -19,13 +18,6 @@ export const ReentryCapsulePage: React.FC = () => {
       title="Supersonic Blunt Re-entry Capsule with RCS Pods (Ma = 3.0)"
       lead="How does a blunt spherical-segment heatshield capsule with protruding RCS thruster pods behave at Mach 3.0 across ballistic (AoA = 0 deg) and lifting (AoA = 15 deg) re-entry trim? Solved with AK-Vortex's 3D HLLC + MUSCL + SSP-RK2 compressible Euler solver and exported directly to CrucibleFEA for one-way aero-structural FSI."
     >
-      <StudyMetadataStrip
-        cadFile="cad/reentry_capsule_a15.stl"
-        caseFile="cases/3d_reentry_capsule_a15.json"
-        meshSummary="144 x 68 x 68 (665,856 cells)"
-        solverSummary="Compressible-FVM-3D (HLLC/MUSCL, 5,500 ms)"
-      />
-
       <ReportSection number="1.1" title="Detached Bow Shock & Lifting Re-entry Physics">
         <MarginNote label="CrucibleFEA FSI">
           Exports 5,406 watertight surface faces (peak stagnation gauge pressure +121.5 kPa) to{' '}
@@ -49,9 +41,9 @@ export const ReentryCapsulePage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/3d_reentry_capsule_a15_mesh.json"
           figureNumber="Figure 1.1"
-          caption="Interactive 3D view of the Blunt Re-entry Capsule at Ma = 3.0, AoA = 15 deg: solid STL heatshield and RCS pods with surface Cp, mid-plane Mach/Cp slice, and 3D supersonic streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D view of the Blunt Re-entry Capsule at Ma = 3.0, AoA = 15 deg: solid STL heatshield and RCS pods with surface Mach contour (toggleable to Surface Cp and Pressure), mid-plane slice, and 3D supersonic streamlines."
+          defaultField="speed"
+          defaultColormap="inferno"
         />
       </WideBand>
 
@@ -98,6 +90,7 @@ export const ReentryCapsulePage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', a0: 'reentry_capsule_a0.stl', a15: 'reentry_capsule_a15.stl', notes: 'cases/3d_reentry_capsule_a0.json & _a15.json (144x68x68, 665,856 cells)' },
           { metric: 'Drag Coefficient (Cd)', a0: '1.2106', a15: '1.1688', notes: 'Wave drag + base suction across heatshield & RCS pods' },
           { metric: 'Lift Coefficient (Cl)', a0: '0.0000', a15: '-0.0808', notes: 'Symmetric at 0 deg; |L/D| = 0.0691 trim authority at 15 deg' },
           { metric: 'Peak Mach (a_inf = 1.0)', a0: '3.1316', a15: '3.2045', notes: 'Prandtl-Meyer expansion around heatshield shoulder' },

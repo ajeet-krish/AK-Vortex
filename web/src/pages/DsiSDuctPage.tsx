@@ -7,7 +7,6 @@ import {
   MathBlock,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 import { MathFormula } from '../components/MathFormula';
@@ -19,13 +18,6 @@ export const DsiSDuctPage: React.FC = () => {
       title="Supersonic DSI & S-Duct Fighter Intake (Ma = 1.6)"
       lead="Modern stealth tactical aircraft replace heavy mechanical splitter plates with a 3D Diverterless Supersonic Inlet (DSI) compression bump paired with a curved S-duct diffuser. This study simulates internal S-duct shock compression at Ma = 1.6 and compares a smooth baseline bore against 4 internal vortex-generator (VG) vanes."
     >
-      <StudyMetadataStrip
-        cadFile="cad/dsi_sduct_vg.stl"
-        caseFile="cases/3d_dsi_sduct_vg.json"
-        meshSummary="160 x 72 x 72 (829,440 cells)"
-        solverSummary="Compressible-FVM-3D (HLLC/MUSCL, 6,571 ms)"
-      />
-
       <ReportSection number="2.1" title="DSI Compression & S-Duct Secondary Flow">
         <MarginNote label="AIP Distortion">
           Adding 4 lower-wall vortex generators reduces static pressure spread at the compressor face (x = 1.55 m)
@@ -48,9 +40,9 @@ export const DsiSDuctPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/3d_dsi_sduct_vg_mesh.json"
           figureNumber="Figure 2.1"
-          caption="Interactive 3D view of the DSI & S-Duct Fighter Intake (VG configuration) at Ma = 1.6: open thick-walled nacelle, forward 3D DSI bump, mid-plane Mach/Cp slice, and internal 3D streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D view of the DSI & S-Duct Fighter Intake (VG configuration) at Ma = 1.6: open thick-walled nacelle, forward 3D DSI bump, surface Mach contour (toggleable to Surface Cp and Pressure), mid-plane slice, and internal 3D streamlines."
+          defaultField="speed"
+          defaultColormap="inferno"
         />
       </WideBand>
 
@@ -85,6 +77,7 @@ export const DsiSDuctPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', base: 'dsi_sduct_baseline.stl', vg: 'dsi_sduct_vg.stl', notes: 'cases/3d_dsi_sduct_*.json (160x72x72, 829,440 cells, HLLC/MUSCL)' },
           { metric: 'AIP Mean Mach (x = 1.55 m)', base: '1.2339', vg: '1.2346', notes: 'Slight internal mass-flow recovery with VGs' },
           { metric: 'AIP Pressure Spread', base: '1.5431', vg: '1.5034', notes: '-2.6% pressure distortion spread at compressor face' },
           { metric: 'Nacelle Drag (Cd)', base: '0.6450', vg: '0.6794', notes: '+5.3% parasitic drag penalty from internal VG vanes' },

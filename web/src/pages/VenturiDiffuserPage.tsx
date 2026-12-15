@@ -7,7 +7,6 @@ import {
   MathBlock,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 import { MathFormula } from '../components/MathFormula';
@@ -19,13 +18,6 @@ export const VenturiDiffuserPage: React.FC = () => {
       title="Formula Underbody Venturi Tunnel & Straked Rear Diffuser"
       lead="Ground-effect Venturi tunnels generate the majority of modern Formula racecar downforce at a fraction of the drag of exposed wings. Using AK-Vortex's Metal GPU D3Q19 LBM solver on a 224x88x88 grid (1.73M cells), this A/B study isolates the aerodynamic impact of adding a 15 deg straked rear diffuser to a flat underbody floor."
     >
-      <StudyMetadataStrip
-        cadFile="cad/venturi_diffuser_straked.stl"
-        caseFile="cases/3d_venturi_diffuser_straked.json"
-        meshSummary="224 x 88 x 88 (1,734,656 cells)"
-        solverSummary="GPU-LBM-3D (Metal, 12,213 ms)"
-      />
-
       <ReportSection number="3.1" title="Ground-Effect Venturi Suction & Diffuser Expansion">
         <MarginNote label="Downforce Gain">
           Adding the 15 deg Venturi diffuser with twin strakes flips lift from Cl = +0.6925 (flat floor) to Cl =
@@ -49,9 +41,9 @@ export const VenturiDiffuserPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/3d_venturi_diffuser_straked_mesh.json"
           figureNumber="Figure 3.1"
-          caption="Interactive 3D view of the Formula Underbody Venturi Tunnel + 15 deg Straked Diffuser: surface Cp suction pocket, mid-plane flow slice, and 3D wake streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D view of the Formula Underbody Venturi Tunnel + 15 deg Straked Diffuser: surface speed contour (toggleable to Surface Cp and Pressure), mid-plane flow slice, and 3D wake streamlines."
+          defaultField="speed"
+          defaultColormap="turbo"
         />
       </WideBand>
 
@@ -86,6 +78,7 @@ export const VenturiDiffuserPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', base: 'venturi_diffuser_baseline.stl', straked: 'venturi_diffuser_straked.stl', notes: 'cases/3d_venturi_diffuser_*.json (224x88x88, 1,734,656 cells)' },
           { metric: 'Downforce (-Cl)', base: '-0.6925', straked: '+2.5571', notes: 'Net delta Cl = -3.2496 downforce swing' },
           { metric: 'Drag Coefficient (Cd)', base: '0.7821', straked: '1.0403', notes: '+33% induced drag from high-downforce diffuser wake' },
           { metric: 'Aero Efficiency (-Cl / Cd)', base: '-0.885', straked: '2.458', notes: 'Strong ground-effect downforce-to-drag ratio' },

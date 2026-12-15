@@ -36,6 +36,14 @@
     color: var(--ink-primary);
   }
 
+  a:focus-visible,
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--accent-blueprint);
+    outline-offset: 2px;
+  }
+
   code, pre, .font-mono {
     font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;

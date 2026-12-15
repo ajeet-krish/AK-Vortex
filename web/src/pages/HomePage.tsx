@@ -111,11 +111,11 @@ const BENCHMARK_CHAPTERS = [
 export const HomePage: React.FC = () => {
   return (
     <div className="space-y-12">
-      <header className="border-b border-[var(--rule-strong)] pb-8">
+      <header className="border-b border-[var(--rule-strong)] pb-7">
         <div className="font-mono text-xs uppercase tracking-widest text-[var(--accent-blueprint)] mb-3">
           Technical Monograph | Pure-Rust GPU 2D/3D CFD Solver
         </div>
-        <h1 className="font-serif-body text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ink-primary)] leading-tight max-w-3xl">
+        <h1 className="font-serif-body text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ink-primary)] leading-tight max-w-3xl text-balance">
           AK-Vortex 3.0: GPU-Accelerated 3D Lattice Boltzmann &amp; Compressible Euler Solvers
         </h1>
         <div className="prose-monograph mt-5 max-w-[74ch] space-y-4">
@@ -126,28 +126,6 @@ export const HomePage: React.FC = () => {
             compute kernels for D3Q19 Regularized LBM with Smagorinsky LES, a 3D Finite-Volume HLLC/MUSCL compressible
             Euler solver, and interactive ParaView-style 3D mesh, slice, and streamline visualization.
           </p>
-        </div>
-
-        <div className="mt-7 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {[
-            { label: 'Incompressible Core', value: 'D3Q19 + Bouzidi', sub: '~10s / 1.89M cells (Metal)' },
-            { label: 'Compressible Core', value: '3D HLLC + MUSCL', sub: 'SSP-RK2 Euler (Ma 2.5)' },
-            { label: 'Verified Unit Tests', value: '37 Passing', sub: '2D + 3D + Shock Tube' },
-            { label: '3D Hardware Studies', value: '9 Configurations', sub: 'Space, Aero, Auto, Mech' },
-          ].map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-[2px] border border-[var(--rule-hairline)] bg-[var(--bg-plate)] p-3.5"
-            >
-              <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
-                {stat.label}
-              </div>
-              <div className="mt-1 font-mono text-sm font-semibold text-[var(--ink-primary)] tabular-nums">
-                {stat.value}
-              </div>
-              <div className="mt-0.5 font-mono text-[11px] text-[var(--ink-secondary)]">{stat.sub}</div>
-            </div>
-          ))}
         </div>
       </header>
 

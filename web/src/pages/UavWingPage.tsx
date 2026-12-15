@@ -6,7 +6,6 @@ import {
   MonographChapter,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 import { MathBlock } from '../components/ReportPrimitives';
@@ -19,13 +18,6 @@ export const UavWingPage: React.FC = () => {
       title="3D Swept UAV Wing with Blended Winglet"
       lead="How much lift and induced drag does a swept, tapered composite UAV wing generate at 6 degrees angle of attack? This 3D Metal GPU simulation resolves boundary-layer acceleration, pressure suction, and wake roll-up around a lofted NACA 2412 wing with an upturned winglet."
     >
-      <StudyMetadataStrip
-        cadFile="cad/uav_wing_winglet.stl"
-        caseFile="cases/3d_uav_wing_winglet.json"
-        meshSummary="224 x 88 x 96 (1,892,352 cells)"
-        solverSummary="GPU-LBM-3D (Metal + Bouzidi, 11,646 ms)"
-      />
-
       <ReportSection number="1.1" title="What This Part Is & Why It Matters">
         <MarginNote label="Geometry">
           NACA 2412 loft: root chord 0.38 m to tip 0.19 m, 12 deg sweep, 6 deg AoA, blended winglet.
@@ -46,9 +38,9 @@ export const UavWingPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/3d_uav_wing_winglet_mesh.json"
           figureNumber="Figure 1.1"
-          caption="Interactive 3D ParaView-style view of the swept UAV wing: solid shaded STL mesh with surface Cp, wireframe toggle, mid-span flow slice, and 3D RK4 streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D ParaView-style view of the swept UAV wing: solid shaded STL mesh with surface speed contour (toggleable to Surface Cp and Pressure), wireframe toggle, mid-span flow slice, and 3D RK4 streamlines."
+          defaultField="speed"
+          defaultColormap="turbo"
         />
       </WideBand>
 
@@ -95,6 +87,7 @@ export const UavWingPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', value: 'cad/uav_wing_winglet.stl', notes: 'cases/3d_uav_wing_winglet.json (GPU-LBM-3D Metal + Bouzidi)' },
           { metric: 'Domain Grid / Backend', value: '224x88x96 (Metal GPU)', notes: '1,892,352 total cells solved in 11,646 ms' },
           { metric: 'Voxelized Solid / Surface Faces', value: '3,739 / 3,678', notes: 'Watertight STL + Bouzidi sub-grid curved walls' },
           { metric: 'Lift Coefficient (Cl)', value: '+2.3978', notes: 'Strong positive lift from 6 deg AoA and NACA 2412 camber' },

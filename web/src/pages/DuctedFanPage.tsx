@@ -6,7 +6,6 @@ import {
   MonographChapter,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 
@@ -17,13 +16,6 @@ export const DuctedFanPage: React.FC = () => {
       title="3D Ducted Fan Shroud with Hub & Stator Struts"
       lead="How does an axisymmetric bellmouth inlet shroud accelerate internal flow around a central nosecone hub and four radial stator struts? This 160x64x64 Metal GPU study quantifies throat acceleration, lip stagnation, and downstream wake recovery."
     >
-      <StudyMetadataStrip
-        cadFile="cad/ducted_fan_shroud.stl"
-        caseFile="cases/3d_ducted_fan_shroud.json"
-        meshSummary="224 x 88 x 88 (1,734,656 cells)"
-        solverSummary="GPU-LBM-3D (Metal + Bouzidi, 11,145 ms)"
-      />
-
       <ReportSection number="3.1" title="Internal Throat Acceleration & Symmetry">
         <MarginNote label="Symmetry Check">
           Axisymmetric shroud + 4 orthogonal struts yields Cl = 0.0000 exactly.
@@ -39,9 +31,9 @@ export const DuctedFanPage: React.FC = () => {
         <CfdViewport
           url="./assets/data/cases3d/3d_ducted_fan_shroud_mesh.json"
           figureNumber="Figure 3.1"
-          caption="Interactive 3D ParaView-style view of the ducted fan shroud, central nosecone hub, and radial stator struts with mid-plane flow slice and 3D streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D ParaView-style view of the ducted fan shroud, central nosecone hub, and radial stator struts with surface speed contour (toggleable to Surface Cp and Pressure), mid-plane flow slice, and 3D streamlines."
+          defaultField="speed"
+          defaultColormap="turbo"
         />
       </WideBand>
 
@@ -75,6 +67,7 @@ export const DuctedFanPage: React.FC = () => {
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
+          { metric: 'CAD / Case Config', value: 'cad/ducted_fan_shroud.stl', notes: 'cases/3d_ducted_fan_shroud.json (GPU-LBM-3D Metal + Bouzidi)' },
           { metric: 'Domain Grid / Backend', value: '224x88x88 (Metal GPU)', notes: '1,734,656 cells solved in 11,145 ms' },
           { metric: 'Voxelized Solid / Surface Faces', value: '44,450 / 22,324', notes: 'OpenCASCADE bellmouth shroud + hub + 4 radial stator struts' },
           { metric: 'Drag Coefficient (Cd)', value: '0.2813', notes: 'Low streamlined shroud drag with Bouzidi curved wall treatment' },

@@ -36,20 +36,24 @@ Light mode is the default, with a persistent Light/Dark toggle stored in `localS
 
 ## 5. Layout, Navigation & Density
 - **Top Bar:** Sticky `48px` (`h-12`) monograph header with `Contents` slide-over drawer trigger, `AK-Vortex` home link, centered running chapter indicator (`CH. XX` + italic chapter title), `Search ⌘K` trigger, GitHub link, and Light/Dark theme toggle.
-- **Chapter Structure (9 Chapters):**
+- **Chapter Structure (13 Chapters):**
   - `CH. 00` (`/`) Overview & Architecture
-  - `CH. 01` (`/uav-wing`) 3D Swept UAV Wing with Winglet
-  - `CH. 02` (`/rear-wing-drs`) Motorsport Rear Wing & DRS Flap
-  - `CH. 03` (`/ducted-fan`) 3D Ducted Fan Shroud & Stators
-  - `CH. 04` (`/finned-actuator`) 3D Finned Robotics Actuator Housing
-  - `CH. 05` (`/grid-fin`) Supersonic Titanium Grid Fin ($Ma = 2.5$)
-  - `CH. 06` (`/benchmarks-2d`) 2D Incompressible Benchmarks
-  - `CH. 07` (`/benchmarks-3d`) 3D Incompressible Benchmarks
-  - `CH. 08` (`/benchmarks-compressible`) 3D Compressible Benchmarks & Scorecard
+  - `CH. 01` (`/reentry-capsule`) Supersonic Blunt Re-entry Capsule (`Ma = 3.0`)
+  - `CH. 02` (`/dsi-sduct`) Supersonic DSI & S-Duct Fighter Intake (`Ma = 1.6`)
+  - `CH. 03` (`/venturi-diffuser`) Formula Underbody Venturi & Straked Diffuser
+  - `CH. 04` (`/tesla-valve`) 3D Multi-Stage Tesla Valve Fluidic Diode
+  - `CH. 05` (`/uav-wing`) 3D Swept UAV Wing with Winglet
+  - `CH. 06` (`/rear-wing-drs`) Motorsport Rear Wing & DRS Flap
+  - `CH. 07` (`/ducted-fan`) 3D Ducted Fan Shroud & Stators
+  - `CH. 08` (`/finned-actuator`) 3D Finned Robotics Actuator Housing
+  - `CH. 09` (`/grid-fin`) Supersonic Titanium Grid Fin (`Ma = 2.5`)
+  - `CH. 10` (`/benchmarks-2d`) 2D Incompressible Benchmarks
+  - `CH. 11` (`/benchmarks-3d`) 3D Incompressible Benchmarks
+  - `CH. 12` (`/benchmarks-compressible`) 3D Compressible Benchmarks & Scorecard
 - **Footer:** Previous / Next chapter navigation links at the bottom of every page.
 
 ## 6. Hero / Focal Moment
-- Quiet editorial monograph hero (kicker, `Source Serif 4` title, plain-English abstract, and tabular solver metrics strip) leading directly into the 3D Hardware Case Index and Master V&V Accuracy Scorecard.
+- Quiet editorial monograph hero (kicker, `Source Serif 4` title, and plain-English abstract, with zero stat/KPI highlight strips) leading directly into the 3D Hardware Case Index and Master V&V Accuracy Scorecard.
 
 ## 7. Component Geometry & Elevation
 - Sharp technical plate geometry: `rounded-[2px]`, `1px` hairline borders (`--rule-hairline`), flat tonal plates, and zero drop shadows.
@@ -63,7 +67,7 @@ Light mode is the default, with a persistent Light/Dark toggle stored in `localS
 - **Icons:** Lucide React (`1.5px` stroke, `h-3.5 w-3.5` / `h-4 w-4`).
 - **Equations:** KaTeX display and inline math (`katex`).
 - **Engineering Plates:** 300-DPI Matplotlib figures (`turbo` velocity magnitude, `RdBu_r` signed $C_p$/vorticity, `inferno` Mach number).
-- **Interactive 3D Viewer (`CfdViewport`):** Three.js ParaView-style viewport rendering the full solid shaded triangulated STL mesh, wireframe overlay toggle, mid-plane flow slice, and 3D RK4 streamlines, with field/colormap switchers, `OrbitControls`, `Fullscreen`, PNG capture, and live DRS Closed/Open dataset switcher on Chapter 02.
+- **Interactive 3D Viewer (`CfdViewport`):** Three.js ParaView-style viewport rendering the full solid shaded triangulated STL mesh, wireframe overlay toggle (ON by default), mid-plane flow slice, and 3D RK4 streamlines, defaulting to `speed` (`turbo` for incompressible LBM, `inferno` for compressible FVM Mach) with field/colormap switchers (`Surface Cp`, `Static Pressure`), `OrbitControls`, `Fullscreen`, PNG capture, and live DRS Closed/Open dataset switcher.
 
 ## 10. Interactive States & Edge Cases
 - Lazy-loaded chapter routes with a clean fallback indicator.
@@ -77,5 +81,6 @@ Light mode is the default, with a persistent Light/Dark toggle stored in `localS
 
 ## 12. Hard Exclusions
 - No generic AI gradients, glowing/neon effects, particle canvases, or glassmorphism.
+- No stat/KPI highlight strips or 4-column metadata boxes (essential CAD/grid/solver provenance lives in each chapter's `BooktabsTable` or figure captions).
 - No legacy desktop-app screenshots, broken 2D links, or unverified/fabricated metrics.
-- Zero em dashes (`—`, `–`, `&mdash;`, `&ndash;`) anywhere in copy or code.
+- Zero em dashes (`--` only) anywhere in copy or code.

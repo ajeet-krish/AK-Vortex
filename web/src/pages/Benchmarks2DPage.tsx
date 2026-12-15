@@ -5,7 +5,6 @@ import {
   MonographChapter,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
 } from '../components/ReportPrimitives';
 
 export const Benchmarks2DPage: React.FC = () => {
@@ -15,13 +14,6 @@ export const Benchmarks2DPage: React.FC = () => {
       title="2D Incompressible Benchmarks"
       lead="Before scaling to 3D hardware, the D2Q9 MRT + Smagorinsky LES kernel is verified against four classic 2D fluid mechanics benchmarks: Ghia et al. (1982) lid-driven cavity, Mei circular cylinder, Armaly backward-facing step, and ISO 5167 orifice plate."
     >
-      <StudyMetadataStrip
-        cadFile="Built-in 2D Parametric"
-        caseFile="cases/bench_2d_*.json"
-        meshSummary="128x128 to 320x64"
-        solverSummary="CPU-LBM (rayon D2Q9 MRT)"
-      />
-
       <ReportSection number="6.1" title="Lid-Driven Cavity (Re = 100 & Re = 400 vs. Ghia et al. 1982)">
         <MarginNote label="Benchmark">
           128x128 grid, u_lid = 0.10, 6,000 to 8,000 steps. Matches Ghia (1982) centerline u(y) across the full column.
@@ -79,7 +71,7 @@ export const Benchmarks2DPage: React.FC = () => {
 
       <BooktabsTable
         tableNumber="Table 6.1"
-        caption="Tier 1 2D benchmark summary from fresh Rust CPU-LBM runs."
+        caption="Tier 1 2D benchmark summary from fresh Rust CPU-LBM runs (rayon D2Q9 MRT; built-in 2D parametric geometry, cases/bench_2d_*.json)."
         columns={[
           { key: 'case', header: 'Benchmark Case' },
           { key: 'grid', header: 'Grid', align: 'right', mono: true },

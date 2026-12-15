@@ -93,8 +93,8 @@ export const CfdViewport: React.FC<{
   options,
   figureNumber,
   caption,
-  defaultField = 'cp',
-  defaultColormap = 'RdBu_r',
+  defaultField = 'speed',
+  defaultColormap,
 }) => {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -107,7 +107,7 @@ export const CfdViewport: React.FC<{
   const [activeUrl, setActiveUrl] = useState(url);
   const [dataset, setDataset] = useState<MeshDataset | null>(null);
   const [field, setField] = useState<FieldChoice>(defaultField);
-  const [cmap, setCmap] = useState<ColormapChoice>(defaultColormap);
+  const [cmap, setCmap] = useState<ColormapChoice>(defaultColormap ?? 'turbo');
   const [showSolid, setShowSolid] = useState(true);
   const [showWire, setShowWire] = useState(true);
   const [showSlice, setShowSlice] = useState(true);
@@ -216,6 +216,9 @@ export const CfdViewport: React.FC<{
       .then((data: MeshDataset) => {
         if (!cancelled) {
           setDataset(data);
+          if (!defaultColormap && field === 'speed') {
+            setCmap(data.is_compressible ? 'inferno' : 'turbo');
+          }
           setLoading(false);
         }
       })
@@ -462,12 +465,17 @@ export const CfdViewport: React.FC<{
           <select
             aria-label="Select field"
             value={field}
-            onChange={(e) => setField(e.target.value as FieldChoice)}
+            onChange={(e) => {
+              const nextField = e.target.value as FieldChoice;
+              setField(nextField);
+              if (nextField === 'cp') setCmap('RdBu_r');
+              else if (nextField === 'speed') setCmap(dataset?.is_compressible ? 'inferno' : 'turbo');
+            }}
             className="rounded-[2px] border border-[var(--rule-hairline)] bg-[var(--bg-plate)] px-2 py-1 font-mono text-[10px] text-[var(--ink-primary)]"
           >
+            <option value="speed">{dataset?.is_compressible ? 'Local Mach' : 'Flow Speed'}</option>
             <option value="cp">Surface Cp</option>
             <option value="pressure">Static Pressure</option>
-            <option value="speed">{dataset?.is_compressible ? 'Local Mach' : 'Flow Speed'}</option>
           </select>
 
           <select
@@ -561,9 +569,12 @@ export const CfdViewport: React.FC<{
         )}
       </div>
 
-      <div className="flex items-center gap-3 border-t border-[var(--rule-hairline)] px-3.5 py-2 font-mono text-[11px] text-[var(--ink-secondary)]">
+      <div className="flex items-center gap-3 border-t border-[var(--rule-hairline)] bg-[var(--bg-tint)]/40 px-3.5 py-2 font-mono text-[11px] text-[var(--ink-secondary)]">
+        <span className="uppercase tracking-wider text-[10px] text-[var(--ink-muted)] shrink-0">
+          {field === 'speed' ? (dataset?.is_compressible ? 'Mach' : '|V|/U_inf') : field === 'cp' ? 'Cp' : 'P'}
+        </span>
         <span className="tabular-nums">{boundsLabel[0]}</span>
-        <div className="h-2 flex-1 rounded-[1px]" style={{ background: colormapGradient(cmap) }} />
+        <div className="h-2 flex-1 rounded-[1px] border border-[var(--rule-hairline)]" style={{ background: colormapGradient(cmap) }} />
         <span className="tabular-nums">{boundsLabel[1]}</span>
       </div>
 

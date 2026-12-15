@@ -6,7 +6,6 @@ import {
   MonographChapter,
   ReportSection,
   StaticFigure,
-  StudyMetadataStrip,
   WideBand,
 } from '../components/ReportPrimitives';
 
@@ -17,13 +16,6 @@ export const RearWingDrsPage: React.FC = () => {
       title="3D Motorsport Rear Wing with Endplates & DRS Flap"
       lead="How much downforce does a Drag Reduction System (DRS) shed when the upper flap opens on a straightaway? This 3D study compares a dual-element inverted cambered rear wing in DRS Closed (28 deg flap) and DRS Open (4 deg flap) configurations on a 160x64x64 grid."
     >
-      <StudyMetadataStrip
-        cadFile="cad/rear_wing_drs_closed.stl / _open.stl"
-        caseFile="cases/3d_rear_wing_drs_*.json"
-        meshSummary="224 x 88 x 88 (1,734,656 cells)"
-        solverSummary="GPU-LBM-3D (Metal + Bouzidi, 10,408 ms)"
-      />
-
       <ReportSection number="2.1" title="Dual-Element Wing & Slot-Gap Physics">
         <MarginNote label="DRS Delta">
           Opening the flap from 28 deg to 4 deg reduces downforce (-Cl) by 25.6% (from 2.5445 to 1.8929) and drag by 7.1%.
@@ -43,9 +35,9 @@ export const RearWingDrsPage: React.FC = () => {
             { label: 'DRS Open (4 deg)', url: './assets/data/cases3d/3d_rear_wing_drs_open_mesh.json' },
           ]}
           figureNumber="Figure 2.1"
-          caption="Interactive 3D ParaView-style view of the motorsport rear wing assembly. Toggle between DRS Closed (28 deg) and DRS Open (4 deg) to compare surface Cp and 3D wake streamlines."
-          defaultField="cp"
-          defaultColormap="RdBu_r"
+          caption="Interactive 3D ParaView-style view of the motorsport rear wing assembly. Toggle between DRS Closed (28 deg) and DRS Open (4 deg) to compare surface speed (toggleable to Surface Cp and Pressure) and 3D wake streamlines."
+          defaultField="speed"
+          defaultColormap="turbo"
         />
       </WideBand>
 
@@ -72,7 +64,7 @@ export const RearWingDrsPage: React.FC = () => {
 
       <BooktabsTable
         tableNumber="Table 2.1"
-        caption="Measured aerodynamic comparison between DRS Closed and DRS Open on 160x64x64 Metal GPU (1,200 steps)."
+        caption="Measured aerodynamic comparison between DRS Closed and DRS Open on 224x88x88 Metal GPU (1,734,656 cells; cad/rear_wing_drs_*.stl, cases/3d_rear_wing_drs_*.json)."
         columns={[
           { key: 'config', header: 'Configuration' },
           { key: 'time', header: 'Grid / Time', align: 'right', mono: true },
