@@ -43,6 +43,7 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 | v3 Phase 1 | 3D D3Q19 GPU/CPU regularized LBM + LES + VTK | **Completed** |
 | v3 Phase 2 | 3D STL voxelizer, surface Cp extractor, and 3D V&V suite | **Completed** |
 | v3 Phase 3 | Flagship 3D subsonic hardware studies & Crucible-style report | **Completed** |
+| v3 Phase 4 | 3D compressible FVM Euler solver (`vortex-compressible`) & Grid Fin | **Completed** |
 
 ### Solver & CLI Status (AK-Vortex 3.0)
 

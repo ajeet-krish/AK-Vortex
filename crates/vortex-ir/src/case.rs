@@ -12,6 +12,7 @@ pub enum Dimension {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SolverBackend {
     GpuLbm,
+    CompressibleFvm,
     OpenFoam,
     PinnSurrogate,
 }
@@ -20,6 +21,7 @@ impl SolverBackend {
     pub fn label(&self) -> &'static str {
         match self {
             SolverBackend::GpuLbm => "GPU-LBM",
+            SolverBackend::CompressibleFvm => "Compressible-FVM",
             SolverBackend::OpenFoam => "OpenFOAM",
             SolverBackend::PinnSurrogate => "PINN",
         }

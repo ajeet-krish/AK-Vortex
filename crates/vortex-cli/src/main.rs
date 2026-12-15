@@ -6,9 +6,10 @@ use std::process;
 use std::time::Instant;
 
 use serde::Serialize;
+use vortex_compressible::{CompressibleConfig3D, CompressibleSolver3D};
 use vortex_ir::{
-    safe_case_token, CaseDocument, Dimension, FieldSnapshot, FieldSnapshot3D, SolverTelemetry,
-    SurfaceField3D,
+    safe_case_token, CaseDocument, Dimension, FieldSnapshot, FieldSnapshot3D, SolverBackend,
+    SolverTelemetry, SurfaceField3D,
 };
 use vortex_lbm::{
     extract_surface_3d, CpuLbmSolver, CpuLbmSolver3D, LbmConfig, LbmConfig3D, LbmEngine,
@@ -383,6 +384,61 @@ fn cmd_run(
             let vtk_text = format_vtk_structured_points(&snap);
             fs::write(&vtk_path, vtk_text)
                 .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+        }
+        Dimension::D3 if case.backend == SolverBackend::CompressibleFvm => {
+            let cfg = CompressibleConfig3D::from_case(&case);
+            let mut solver = CompressibleSolver3D::new(cfg);
+            backend = "Compressible-FVM-3D (HLLC/MUSCL)".to_string();
+            while remaining > 0 {
+                let batch = remaining.min(chunk_size);
+                last_tel = solver.step(batch);
+                remaining -= batch;
+                if last_tel.diverged {
+                    eprintln!(
+                        "Warning: compressible solver diverged at step {} (max_speed={:.4e})",
+                        last_tel.step, last_tel.max_speed
+                    );
+                    break;
+                }
+            }
+
+            let snap = solver.snapshot_3d();
+            let mach_arr = solver.mach_field();
+
+            let snap_path = target_dir.join("snapshot_3d.json");
+            let snap_json = serde_json::to_string(&snap)
+                .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
+            fs::write(&snap_path, snap_json)
+                .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
+
+            let mach_path = target_dir.join("mach_3d.json");
+            let mach_json = serde_json::to_string(&mach_arr)
+                .map_err(|e| format!("failed to serialize mach_3d.json: {e}"))?;
+            fs::write(&mach_path, mach_json)
+                .map_err(|e| format!("failed to write {}: {e}", mach_path.display()))?;
+
+            let mut vtk_text = format_vtk_structured_points_3d(&snap);
+            write_vtk_scalar(&mut vtk_text, "mach", &mach_arr, mach_arr.len());
+            let vtk_path = target_dir.join("field.vtk");
+            fs::write(&vtk_path, vtk_text)
+                .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+
+            if snap.solid.iter().any(|&s| s != 0) {
+                let surf = solver.surface_cp();
+                last_tel.cd = surf.cd;
+                last_tel.cl = surf.cl;
+
+                let surf_json_path = target_dir.join("surface_cp.json");
+                let surf_json = serde_json::to_string(&surf)
+                    .map_err(|e| format!("failed to serialize surface_cp.json: {e}"))?;
+                fs::write(&surf_json_path, surf_json)
+                    .map_err(|e| format!("failed to write {}: {e}", surf_json_path.display()))?;
+
+                let surf_vtk_path = target_dir.join("surface_cp.vtk");
+                let surf_vtk = format_surface_vtk_3d(&surf);
+                fs::write(&surf_vtk_path, surf_vtk)
+                    .map_err(|e| format!("failed to write {}: {e}", surf_vtk_path.display()))?;
+            }
         }
         Dimension::D3 => {
             let mut engine = LbmEngine3D::from_case(&case, prefer_gpu);

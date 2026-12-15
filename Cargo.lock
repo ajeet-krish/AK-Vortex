@@ -912,6 +912,17 @@ version = "3.0.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
+ "vortex-compressible",
+ "vortex-ir",
+ "vortex-lbm",
+]
+
+[[package]]
+name = "vortex-compressible"
+version = "3.0.0-alpha.1"
+dependencies = [
+ "rayon",
+ "serde",
  "vortex-ir",
  "vortex-lbm",
 ]
