@@ -1,0 +1,78 @@
+{
+  "id": "case-cylinder-re100",
+  "name": "Cylinder Re=100",
+  "dimension": "D2",
+  "backend": "GpuLbm",
+  "grid": {
+    "nx": 256,
+    "ny": 100,
+    "nz": 1,
+    "lx": 2.5,
+    "ly": 1.0,
+    "lz": 0.0
+  },
+  "fluid": {
+    "reynolds": 100.0,
+    "mach": 0.08,
+    "gamma": 1.4,
+    "t_ref": 300.0,
+    "u_inflow": 0.08
+  },
+  "geometry": [
+    {
+      "id": "geo-cyl-1",
+      "name": "Circular Cylinder",
+      "visible": true,
+      "kind": {
+        "Circle": {
+          "center": {
+            "x": 0.625,
+            "y": 0.5
+          },
+          "radius": 0.08
+        }
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "bc-inlet",
+      "name": "West Inlet",
+      "target_patch": "west",
+      "kind": {
+        "VelocityInlet": {
+          "velocity": [
+            0.08,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "bc-outlet",
+      "name": "East Outlet",
+      "target_patch": "east",
+      "kind": {
+        "PressureOutlet": {
+          "p_gauge": 0.0
+        }
+      }
+    },
+    {
+      "id": "bc-walls",
+      "name": "Top/Bottom Slip",
+      "target_patch": "north_south",
+      "kind": "SlipWall"
+    },
+    {
+      "id": "bc-cyl",
+      "name": "Cylinder Surface",
+      "target_patch": "geo-cyl-1",
+      "kind": "NoSlipWall"
+    }
+  ],
+  "wall_treatment": "FreeSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": null
+}

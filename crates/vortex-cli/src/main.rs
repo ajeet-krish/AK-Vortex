@@ -1,0 +1,469 @@
+use std::env;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::time::Instant;
+
+use serde::Serialize;
+use vortex_ir::{safe_case_token, CaseDocument, FieldSnapshot, SolverTelemetry};
+use vortex_lbm::{CpuLbmSolver, LbmConfig, LbmEngine};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    Help,
+    Validate,
+    InitCase {
+        preset: String,
+        out_path: PathBuf,
+    },
+    Run {
+        case_path: PathBuf,
+        steps: u32,
+        prefer_gpu: bool,
+        out_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct RunMeta {
+    case_id: String,
+    case_name: String,
+    backend: String,
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    reynolds: f64,
+    steps_requested: u32,
+    steps_completed: u64,
+    max_speed: f32,
+    residual: f32,
+    cd: f32,
+    cl: f32,
+    diverged: bool,
+    elapsed_ms: u128,
+}
+
+fn print_help() {
+    println!(
+        "vortex 3.0.0-alpha.1 - AK-Vortex CFD solver CLI
+
+USAGE:
+  vortex run <case.json> [--steps N] [--cpu | --gpu] [--out <dir>]
+  vortex init-case <preset> <out.json>
+  vortex validate
+  vortex --help
+
+PRESETS (for init-case):
+  cavity    2D lid-driven cavity (64x64, Re=100)
+  cylinder  2D circular cylinder (Re=100)
+  step      2D backward-facing step (Re=100)
+  orifice   2D orifice plate 1p1h (Re=100)
+  nozzle    2D supersonic nozzle preset"
+    );
+}
+
+fn parse_args<I>(args: I) -> Result<Command, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut iter = args.into_iter();
+    let _bin = iter.next();
+    let Some(sub) = iter.next() else {
+        return Ok(Command::Help);
+    };
+
+    match sub.as_str() {
+        "-h" | "--help" | "help" => Ok(Command::Help),
+        "validate" => {
+            if let Some(extra) = iter.next() {
+                return Err(format!("unexpected argument for validate: {extra}"));
+            }
+            Ok(Command::Validate)
+        }
+        "init-case" => {
+            let preset = iter
+                .next()
+                .ok_or_else(|| "missing <preset> for init-case".to_string())?;
+            let out_path = iter
+                .next()
+                .ok_or_else(|| "missing <out.json> for init-case".to_string())?;
+            if let Some(extra) = iter.next() {
+                return Err(format!("unexpected argument for init-case: {extra}"));
+            }
+            Ok(Command::InitCase {
+                preset,
+                out_path: PathBuf::from(out_path),
+            })
+        }
+        "run" => {
+            let case_path = iter
+                .next()
+                .ok_or_else(|| "missing <case.json> for run".to_string())?;
+            let mut steps: u32 = 1000;
+            let mut prefer_gpu = true;
+            let mut out_dir: Option<PathBuf> = None;
+
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--steps" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--steps requires a positive integer".to_string())?;
+                        steps = val
+                            .parse::<u32>()
+                            .map_err(|_| format!("invalid --steps value: {val}"))?;
+                        if steps == 0 {
+                            return Err("--steps must be greater than 0".to_string());
+                        }
+                    }
+                    "--cpu" => prefer_gpu = false,
+                    "--gpu" => prefer_gpu = true,
+                    "--out" => {
+                        let dir = iter
+                            .next()
+                            .ok_or_else(|| "--out requires a directory path".to_string())?;
+                        out_dir = Some(PathBuf::from(dir));
+                    }
+                    other => return Err(format!("unknown flag for run: {other}")),
+                }
+            }
+
+            Ok(Command::Run {
+                case_path: PathBuf::from(case_path),
+                steps,
+                prefer_gpu,
+                out_dir,
+            })
+        }
+        other => Err(format!("unknown subcommand: {other}")),
+    }
+}
+
+fn preset_case(name: &str) -> Result<CaseDocument, String> {
+    match name {
+        "cavity" => {
+            let mut c = CaseDocument::cavity_re400();
+            c.id = "2d_cavity_re100".to_string();
+            c.name = "2D Lid-Driven Cavity (Re=100)".to_string();
+            c.grid.nx = 64;
+            c.grid.ny = 64;
+            c.fluid.reynolds = 100.0;
+            Ok(c)
+        }
+        "cylinder" => Ok(CaseDocument::cylinder_re100()),
+        "step" => Ok(CaseDocument::step_re100()),
+        "orifice" => Ok(CaseDocument::orifice_1p1h()),
+        "nozzle" => Ok(CaseDocument::supersonic_nozzle()),
+        other => Err(format!(
+            "unknown preset '{other}' (expected: cavity, cylinder, step, orifice, nozzle)"
+        )),
+    }
+}
+
+fn format_vtk_structured_points(snap: &FieldSnapshot) -> String {
+    let nx = snap.nx;
+    let ny = snap.ny;
+    let n_points = (nx as usize) * (ny as usize);
+    let mut out = String::with_capacity(n_points * 48);
+
+    let _ = writeln!(out, "# vtk DataFile Version 3.0");
+    let _ = writeln!(out, "AK-Vortex FieldSnapshot step {}", snap.step);
+    let _ = writeln!(out, "ASCII");
+    let _ = writeln!(out, "DATASET STRUCTURED_POINTS");
+    let _ = writeln!(out, "DIMENSIONS {nx} {ny} 1");
+    let _ = writeln!(out, "ORIGIN 0 0 0");
+    let _ = writeln!(out, "SPACING 1 1 1");
+    let _ = writeln!(out, "POINT_DATA {n_points}");
+
+    let _ = writeln!(out, "VECTORS velocity float");
+    for i in 0..n_points {
+        let u = snap.u.get(i).copied().unwrap_or(0.0);
+        let v = snap.v.get(i).copied().unwrap_or(0.0);
+        let _ = writeln!(out, "{u:.6e} {v:.6e} 0.0");
+    }
+
+    write_vtk_scalar(&mut out, "speed", &snap.speed, n_points);
+    write_vtk_scalar(&mut out, "pressure", &snap.pressure, n_points);
+    write_vtk_scalar(&mut out, "vorticity", &snap.vorticity, n_points);
+
+    let _ = writeln!(out, "SCALARS solid int 1");
+    let _ = writeln!(out, "LOOKUP_TABLE default");
+    for i in 0..n_points {
+        let s = snap.solid.get(i).copied().unwrap_or(0);
+        let _ = writeln!(out, "{s}");
+    }
+
+    out
+}
+
+fn write_vtk_scalar(out: &mut String, name: &str, data: &[f32], n_points: usize) {
+    let _ = writeln!(out, "SCALARS {name} float 1");
+    let _ = writeln!(out, "LOOKUP_TABLE default");
+    for i in 0..n_points {
+        let val = data.get(i).copied().unwrap_or(0.0);
+        let _ = writeln!(out, "{val:.6e}");
+    }
+}
+
+fn write_parent_dir(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn cmd_init_case(preset: &str, out_path: &Path) -> Result<(), String> {
+    let case = preset_case(preset)?;
+    write_parent_dir(out_path)?;
+    let json = serde_json::to_string_pretty(&case)
+        .map_err(|e| format!("failed to serialize case: {e}"))?;
+    fs::write(out_path, format!("{json}\n"))
+        .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
+    println!("Wrote preset '{preset}' to {}", out_path.display());
+    Ok(())
+}
+
+fn cmd_run(
+    case_path: &Path,
+    steps: u32,
+    prefer_gpu: bool,
+    out_dir: Option<PathBuf>,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(case_path)
+        .map_err(|e| format!("failed to read {}: {e}", case_path.display()))?;
+    let case: CaseDocument = serde_json::from_str(&raw)
+        .map_err(|e| format!("failed to parse {}: {e}", case_path.display()))?;
+
+    let target_dir = out_dir.unwrap_or_else(|| {
+        PathBuf::from("output").join(safe_case_token(&case.id))
+    });
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("failed to create {}: {e}", target_dir.display()))?;
+
+    let start = Instant::now();
+    let mut engine = LbmEngine::from_case(&case, prefer_gpu);
+    let backend = engine.backend_label().to_string();
+
+    let chunk_size: u32 = 250;
+    let mut remaining = steps;
+    let mut last_tel = SolverTelemetry::default();
+    while remaining > 0 {
+        let batch = remaining.min(chunk_size);
+        last_tel = engine.step(batch);
+        remaining -= batch;
+        if last_tel.diverged {
+            eprintln!(
+                "Warning: solver diverged at step {} (max_speed={:.4e})",
+                last_tel.step, last_tel.max_speed
+            );
+            break;
+        }
+    }
+
+    let elapsed_ms = start.elapsed().as_millis();
+    let snap = engine.snapshot();
+
+    let meta = RunMeta {
+        case_id: case.id.clone(),
+        case_name: case.name.clone(),
+        backend: backend.clone(),
+        nx: case.grid.nx,
+        ny: case.grid.ny,
+        nz: case.grid.nz,
+        reynolds: case.fluid.reynolds,
+        steps_requested: steps,
+        steps_completed: last_tel.step,
+        max_speed: last_tel.max_speed,
+        residual: last_tel.residual,
+        cd: last_tel.cd,
+        cl: last_tel.cl,
+        diverged: last_tel.diverged,
+        elapsed_ms,
+    };
+
+    let meta_path = target_dir.join("meta.json");
+    let snap_path = target_dir.join("snapshot.json");
+    let vtk_path = target_dir.join("field.vtk");
+
+    let meta_json = serde_json::to_string_pretty(&meta)
+        .map_err(|e| format!("failed to serialize meta.json: {e}"))?;
+    fs::write(&meta_path, format!("{meta_json}\n"))
+        .map_err(|e| format!("failed to write {}: {e}", meta_path.display()))?;
+
+    let snap_json = serde_json::to_string(&snap)
+        .map_err(|e| format!("failed to serialize snapshot.json: {e}"))?;
+    fs::write(&snap_path, snap_json)
+        .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
+
+    let vtk_text = format_vtk_structured_points(&snap);
+    fs::write(&vtk_path, vtk_text)
+        .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
+
+    println!(
+        "Completed '{}' via {} in {} ms ({} steps, max_speed={:.4}, cd={:.4}, cl={:.4})",
+        case.id, backend, elapsed_ms, last_tel.step, last_tel.max_speed, last_tel.cd, last_tel.cl
+    );
+    println!("Outputs written to {}", target_dir.display());
+    if last_tel.diverged {
+        return Err("simulation diverged".to_string());
+    }
+    Ok(())
+}
+
+fn cmd_validate() -> Result<(), String> {
+    println!("| Benchmark | Grid | Steps | Max Speed | Cd | Status |");
+    println!("| :--- | :--- | ---: | ---: | ---: | :--- |");
+
+    // 1. 2D Cavity Re=100 smoke verification (matches vortex-lbm unit test)
+    let mut cavity = CaseDocument::cavity_re400();
+    cavity.grid.nx = 64;
+    cavity.grid.ny = 64;
+    cavity.fluid.reynolds = 100.0;
+    let mut cav_solver = CpuLbmSolver::new(LbmConfig::from_case(&cavity));
+    let cav_tel = cav_solver.step(300);
+    let cav_snap = cav_solver.snapshot();
+    let nx = cav_snap.nx as usize;
+    let ny = cav_snap.ny as usize;
+    let upper_u = cav_snap.u[(ny - 3) * nx + nx / 2];
+    let lower_u = cav_snap.u[(ny / 3) * nx + nx / 2];
+    let cav_ok = !cav_tel.diverged && upper_u > 0.0 && lower_u < 0.0;
+    println!(
+        "| 2D Cavity (Re=100) | 64x64 | {} | {:.4} | n/a | {} |",
+        cav_tel.step,
+        cav_tel.max_speed,
+        if cav_ok { "PASS" } else { "FAIL" }
+    );
+
+    // 2. 2D Cylinder Re=100 smoke verification
+    let mut cyl = CaseDocument::cylinder_re100();
+    cyl.grid.nx = 128;
+    cyl.grid.ny = 64;
+    let mut cyl_solver = CpuLbmSolver::new(LbmConfig::from_case(&cyl));
+    let cyl_tel = cyl_solver.step(150);
+    let cyl_ok = !cyl_tel.diverged && cyl_tel.max_speed > 0.01 && cyl_tel.cd > 0.0;
+    println!(
+        "| 2D Cylinder (Re=100) | 128x64 | {} | {:.4} | {:.4} | {} |",
+        cyl_tel.step,
+        cyl_tel.max_speed,
+        cyl_tel.cd,
+        if cyl_ok { "PASS" } else { "FAIL" }
+    );
+
+    if cav_ok && cyl_ok {
+        Ok(())
+    } else {
+        Err("one or more validation smoke benchmarks failed".to_string())
+    }
+}
+
+fn main() {
+    let cmd = match parse_args(env::args()) {
+        Ok(c) => c,
+        Err(msg) => {
+            eprintln!("Error: {msg}");
+            eprintln!("Run 'vortex --help' for usage.");
+            process::exit(2);
+        }
+    };
+
+    let result = match cmd {
+        Command::Help => {
+            print_help();
+            Ok(())
+        }
+        Command::Validate => cmd_validate(),
+        Command::InitCase { preset, out_path } => cmd_init_case(&preset, &out_path),
+        Command::Run {
+            case_path,
+            steps,
+            prefer_gpu,
+            out_dir,
+        } => cmd_run(&case_path, steps, prefer_gpu, out_dir),
+    };
+
+    if let Err(err) = result {
+        eprintln!("Error: {err}");
+        process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_validate_and_help() {
+        let cmd = parse_args(["vortex", "validate"].map(str::to_string)).unwrap();
+        assert_eq!(cmd, Command::Validate);
+
+        let help = parse_args(["vortex", "--help"].map(str::to_string)).unwrap();
+        assert_eq!(help, Command::Help);
+    }
+
+    #[test]
+    fn parses_init_case_and_run_flags() {
+        let init = parse_args(
+            ["vortex", "init-case", "cavity", "cases/cav.json"].map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(
+            init,
+            Command::InitCase {
+                preset: "cavity".to_string(),
+                out_path: PathBuf::from("cases/cav.json"),
+            }
+        );
+
+        let run = parse_args(
+            [
+                "vortex",
+                "run",
+                "cases/cav.json",
+                "--steps",
+                "500",
+                "--cpu",
+                "--out",
+                "out_dir",
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(
+            run,
+            Command::Run {
+                case_path: PathBuf::from("cases/cav.json"),
+                steps: 500,
+                prefer_gpu: false,
+                out_dir: Some(PathBuf::from("out_dir")),
+            }
+        );
+    }
+
+    #[test]
+    fn vtk_formatter_matches_dimensions_and_point_count() {
+        let snap = FieldSnapshot {
+            nx: 3,
+            ny: 2,
+            step: 10,
+            u: vec![0.1; 6],
+            v: vec![0.2; 6],
+            speed: vec![0.2236; 6],
+            rho: vec![1.0; 6],
+            pressure: vec![0.0; 6],
+            vorticity: vec![0.0; 6],
+            solid: vec![0; 6],
+        };
+
+        let vtk = format_vtk_structured_points(&snap);
+        assert!(vtk.contains("DATASET STRUCTURED_POINTS"));
+        assert!(vtk.contains("DIMENSIONS 3 2 1"));
+        assert!(vtk.contains("POINT_DATA 6"));
+        assert!(vtk.contains("VECTORS velocity float"));
+        assert!(vtk.contains("SCALARS speed float 1"));
+        assert!(vtk.contains("SCALARS solid int 1"));
+    }
+}

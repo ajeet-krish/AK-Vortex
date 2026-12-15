@@ -38,23 +38,17 @@ Aerospace hiring managers at SpaceX, Firefly Aerospace, Lockheed Martin, Blue Or
 | Rust 2 | Read legacy frame, forces and binary viewer artifacts | Deferred, legacy data is debugging only |
 | Rust 3 | Geometry and case setup parity | **Completed** |
 | Rust 4 | Agent honesty and hardening | **Completed** |
-| Rust 5 | Beta and cutover (delete cf-desktop) | In Progress |
+| Rust 5 | Beta and cutover (delete cf-desktop) | Superseded by AK-Vortex 3.0 |
+| v3 Phase 0 | Repo reset to pure-Rust solver + `vortex-cli` | **Completed** |
 
-### Desktop App Status
+### Solver & CLI Status (AK-Vortex 3.0)
 
-The pure-Rust GPUI application at `crates/vortex-app` is the current desktop application. Run it from the repository root with `cargo run -p vortex-app`. It is the only application that receives new features.
+AK-Vortex has pivoted from a desktop GUI application (`cf-desktop/` and `crates/vortex-app`, archived under git tag `archive/v2-desktop-and-cpp`) to a **pure-Rust + `wgpu` GPU-accelerated 3D CFD solver + CLI (`crates/vortex-cli`) + Crucible-style report website**. See `docs/ROADMAP_V3.md` for the full 3D LBM, 3D compressible FVM, V&V scorecard, and CrucibleFEA FSI roadmap.
 
-The earlier Tauri application at `cf-desktop/` is feature-frozen during a beta window and will be deleted. It receives crash, security and build fixes only. Its data formats are treated as legacy: old output is kept for debugging and is never used for analysis, so no reader for it is built into the Rust application.
-
-Three standalone C++ executables remain as reference validation cases:
-
-| Executable | Case | Purpose |
-|-----------|------|---------|
-| `LBM_Cavity` | Lid-driven cavity | Reference case, Ghia validation |
-| `LBM_Step` | Backward-facing step | Reference case, Armaly validation |
-| `LBM_OrificePlate` | Orifice plate | ISO 5167 loss coefficient |
-
-All other cases (cylinder, flat plate, urban canyon, etc.) are built through the Rust application's geometry editor, which supports circles, rectangles, polygons and NACA airfoils on a Cartesian topology. C-grid and O-grid topologies are a known carve-out.
+Active workspace crates:
+- `crates/vortex-ir`: Solver-agnostic 2D/3D `CaseDocument`, geometry, BCs, and field IR.
+- `crates/vortex-lbm`: `wgpu` GPU + `rayon` CPU LBM solver.
+- `crates/vortex-cli`: Headless CLI (`cargo run -p vortex-cli -- run | init-case | validate`).
 
 ### Phase 7: Website Reorganization + Obstacle Visualization + Urban City Grid
 

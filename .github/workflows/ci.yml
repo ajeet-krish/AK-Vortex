@@ -7,7 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  rust:
+    name: Rust workspace (${{ matrix.os }})
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -16,31 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install OpenMP (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libomp-dev
-
-      - name: Install OpenMP (macOS)
-        if: runner.os == 'macOS'
-        run: brew install libomp
-
-      - name: Configure CMake
-        run: cmake -B build
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Run tests
-        run: ./build/LBM_Tests
-
-  rust:
-    name: Rust workspace (macOS)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
       - name: Build Rust workspace
         run: cargo build --workspace
 
       - name: Run Rust tests
         run: cargo test --workspace
+
+      - name: Run CLI validation smoke suite
+        run: cargo run -p vortex-cli -- validate

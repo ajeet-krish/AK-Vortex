@@ -1,4 +1,3 @@
-build/
 output/
 docs/assets/videos/*.mp4
 **/.DS_Store
@@ -7,9 +6,7 @@ docs/assets/videos/*.mp4
 logs/
 *.log
 
-# Generated web viewer binary frame data (float16 .bin/.bin.gz exported by
-# pinn/export/export_web_data.py and export_temporal.py). Regenerated on demand;
-# not source. Keep the .onnx model + vendored runtime tracked.
+# Generated web viewer binary frame data (regenerated on demand; not source)
 docs/assets/data/**/*.bin
 docs/assets/data/**/*.bin.gz
 docs/assets/data/*.bin
@@ -19,14 +16,6 @@ __pycache__/
 *.pyc
 *.pyo
 .venv/
-pinn/.venv/
-*.onnx
-*.pt
-*.npz
-
-# Compiled test binaries (build artifacts in project root)
-test_binary_frame
-test_c_api
 
 # graphify cache
 graphify-out/

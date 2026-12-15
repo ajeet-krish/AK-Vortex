@@ -1,0 +1,14 @@
+[package]
+name = "vortex-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "vortex"
+path = "src/main.rs"
+
+[dependencies]
+vortex-ir = { path = "../vortex-ir" }
+vortex-lbm = { path = "../vortex-lbm" }
+serde.workspace = true
+serde_json.workspace = true
