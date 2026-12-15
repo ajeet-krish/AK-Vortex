@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Motorsport Rear Wing &amp; DRS Flap | AK-Vortex 3.0</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/report.css">
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a href="index.html" class="brand">AK-Vortex <span class="brand__badge">v3.0 Metal GPU</span></a>
+      <nav class="nav">
+        <a href="index.html">Overview</a>
+        <a href="uav_wing.html">UAV Wing</a>
+        <a href="rear_wing_drs.html" class="active">Rear Wing DRS</a>
+        <a href="ducted_fan.html">Ducted Fan</a>
+        <a href="finned_actuator.html">Finned Actuator</a>
+      </nav>
+      <button id="theme-toggle" class="theme-btn" type="button">Dark Mode</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero__kicker">Case Study 02 | Automotive &amp; Motorsport Aerodynamics</div>
+      <h1>3D Motorsport Rear Wing with Endplates &amp; DRS Flap</h1>
+      <p>
+        A dual-element inverted cambered rear wing assembly with full-chord endplates, evaluated in both
+        <strong>DRS Closed</strong> (28 deg high-downforce flap) and <strong>DRS Open</strong> (4 deg low-drag flap)
+        configurations on a 120x48x48 grid at Re = 1000.
+      </p>
+    </section>
+
+    <section class="section">
+      <h2 class="section__title">Interactive 3D Surface $C_p$ Viewer (DRS Toggle)</h2>
+      <div class="viewer-shell">
+        <div class="viewer-toolbar">
+          <span class="viewer-toolbar__title" id="viewer-status">Loading 3D surface Cp...</span>
+          <div class="viewer-controls">
+            <button class="btn-sm active" id="btn-drs-closed" type="button">DRS Closed (28 deg)</button>
+            <button class="btn-sm" id="btn-drs-open" type="button">DRS Open (4 deg)</button>
+            <button class="btn-sm active" id="btn-rotate" type="button">Auto-Rotate</button>
+            <button class="btn-sm" id="btn-reset" type="button">Reset View</button>
+          </div>
+        </div>
+        <div class="viewer-canvas" id="viewer-3d"></div>
+        <div class="viewer-colorbar">
+          <span id="cp-min">Cp = -1.50</span>
+          <div class="viewer-colorbar__bar"></div>
+          <span id="cp-max">Cp = +1.50</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section__title">DRS Closed vs. DRS Open Comparison</h2>
+      <figure class="figure-box">
+        <img src="assets/images/cases3d/rear_wing_drs_comparison.png" alt="DRS Closed vs Open comparison">
+        <figcaption>
+          Opening the DRS flap reduces total downforce (-Cl) by 65.7% (from 0.7384 down to 0.2531).
+        </figcaption>
+      </figure>
+      <figure class="figure-box">
+        <img src="assets/images/cases3d/3d_rear_wing_drs_closed_analysis.png" alt="Rear Wing DRS Closed flow analysis">
+        <figcaption>
+          DRS Closed (28 deg): strong suction peak under the mainplane and flap slot gap, generating high downforce.
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="section">
+      <h2 class="section__title">Measured Aerodynamic Comparison</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Configuration</th>
+              <th class="num">Grid / Time (Metal)</th>
+              <th class="num">Surface Faces</th>
+              <th class="num">Downforce (-Cl)</th>
+              <th class="num">Drag (Cd)</th>
+              <th class="num">Surface Cp Range</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>DRS Closed (28 deg flap)</td>
+              <td class="num">120x48x48 | 1,542 ms</td>
+              <td class="num">4,104</td>
+              <td class="num">0.7384</td>
+              <td class="num">1.0769</td>
+              <td class="num">[-1.524, +1.241]</td>
+            </tr>
+            <tr>
+              <td>DRS Open (4 deg flap)</td>
+              <td class="num">120x48x48 | 1,553 ms</td>
+              <td class="num">4,004</td>
+              <td class="num">0.2531</td>
+              <td class="num">1.1909</td>
+              <td class="num">[-1.544, +1.229]</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">AK-Vortex 3.0 | <a href="index.html">Back to Overview</a></footer>
+
+  <script type="module">
+    import { CfdViewer3D, initThemeToggle } from './assets/js/cfd-viewer-3d.js';
+    initThemeToggle(document.getElementById('theme-toggle'));
+
+    const viewer = new CfdViewer3D(document.getElementById('viewer-3d'), {
+      minLabel: document.getElementById('cp-min'),
+      maxLabel: document.getElementById('cp-max'),
+      statusEl: document.getElementById('viewer-status'),
+    });
+    viewer.load('./assets/data/cases3d/3d_rear_wing_drs_closed_web.json');
+
+    const btnClosed = document.getElementById('btn-drs-closed');
+    const btnOpen = document.getElementById('btn-drs-open');
+    btnClosed.addEventListener('click', () => {
+      btnClosed.classList.add('active');
+      btnOpen.classList.remove('active');
+      viewer.load('./assets/data/cases3d/3d_rear_wing_drs_closed_web.json');
+    });
+    btnOpen.addEventListener('click', () => {
+      btnOpen.classList.add('active');
+      btnClosed.classList.remove('active');
+      viewer.load('./assets/data/cases3d/3d_rear_wing_drs_open_web.json');
+    });
+
+    const btnRot = document.getElementById('btn-rotate');
+    btnRot.addEventListener('click', () => {
+      const next = !viewer.autoRotate;
+      viewer.setAutoRotate(next);
+      btnRot.classList.toggle('active', next);
+    });
+    document.getElementById('btn-reset').addEventListener('click', () => viewer.resetView());
+  </script>
+</body>
+
+</html>

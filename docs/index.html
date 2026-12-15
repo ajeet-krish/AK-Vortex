@@ -1,172 +1,239 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description"
-    content="AK-Vortex: High-Performance C++ Lattice Boltzmann CFD Solver with interactive visualization and PINN surrogates">
-  <title>AK-Vortex | High-Performance C++ Lattice Boltzmann CFD Solver</title>
+  <meta name="description" content="AK-Vortex 3.0: GPU-accelerated pure-Rust 2D/3D Lattice Boltzmann CFD solver, V&V scorecard, and 3D aerospace, motorsport, and robotics hardware case studies.">
+  <title>AK-Vortex 3.0 | Pure-Rust GPU 3D CFD Solver &amp; Verification Report</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap"
-    rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/report.css">
 </head>
 
 <body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a href="index.html" class="brand">
+        AK-Vortex <span class="brand__badge">v3.0 Metal GPU</span>
+      </a>
+      <nav class="nav">
+        <a href="index.html" class="active">Overview</a>
+        <a href="uav_wing.html">UAV Wing</a>
+        <a href="rear_wing_drs.html">Rear Wing DRS</a>
+        <a href="ducted_fan.html">Ducted Fan</a>
+        <a href="finned_actuator.html">Finned Actuator</a>
+        <a href="validation.html">2D V&amp;V</a>
+        <a href="theory.html">Theory</a>
+      </nav>
+      <button id="theme-toggle" class="theme-btn" type="button">Dark Mode</button>
+    </div>
+  </header>
 
-  <!-- Floating Particles -->
-  <canvas id="particle-canvas" aria-hidden="true"></canvas>
-
-  <!-- Navigation -->
-  <nav class="nav">
-    <a href="index.html" class="nav__brand">
-      <img src="assets/images/logo.svg" alt="" class="nav__logo">
-      AK-Vortex
-    </a>
-    <button class="nav__toggle" aria-label="Toggle navigation" aria-expanded="false">
-      <span></span><span></span><span></span>
-    </button>
-    <ul class="nav__links">
-      <li><a href="index.html" class="nav__link active">Home</a></li>
-      <li><a href="theory.html" class="nav__link">Theory</a></li>
-      <li><a href="validation.html" class="nav__link">Validation</a></li>
-      <li><a href="implementation.html" class="nav__link">Implementation</a></li>
-    </ul>
-  </nav>
-
-  <main class="main">
-
-    <!-- ================================================================ -->
-    <!-- Hero                                                             -->
-    <!-- ================================================================ -->
+  <main class="container">
     <section class="hero">
-      <div class="hero__content">
-        <h1 class="hero__title">
-          AK-Vortex: <span class="accent">High-Performance</span> C++ Lattice Boltzmann CFD Solver
-        </h1>
-        <p class="hero__description">
-          How does air flow around a plane wing, a high-rise building, or a racing car? To predict this without
-          expensive physical wind tunnels, engineers use Computational Fluid Dynamics (CFD) to simulate air as
-          millions of interacting particles. Commercial solvers like ANSYS are powerful tools, but their complexity
-          hides away the underlying physics. To better understand CFD at the implementation level, I set out to
-          build a solver from scratch.
-        </p>
-        <p class="hero__description">
-          AK-Vortex is a custom 2D CFD solver built from scratch in C++ using the Lattice Boltzmann Method, packaged
-          into a desktop application with a geometry editor, real-time flow visualization, and parameter study tools.
-          Built with Rust and C++.
-        </p>
+      <div class="hero__kicker">Pure-Rust + wgpu GPU-Accelerated 3D CFD Solver</div>
+      <h1>AK-Vortex 3.0: 3D Lattice Boltzmann Aerodynamics &amp; Hardware Studies</h1>
+      <p>
+        AK-Vortex is a 2D and 3D Computational Fluid Dynamics (CFD) solver built from scratch in pure Rust using
+        <code>wgpu</code> GPU compute shaders (Apple Silicon Metal, Vulkan, DX12) and a <code>rayon</code> CPU
+        reference kernel. Driven by declarative JSON case definitions and watertight 3D STL CAD geometry, the solver
+        executes D3Q19 Regularized LBM with Smagorinsky Large Eddy Simulation (LES), extracts 3D surface pressure
+        coefficients ($C_p$) and aerodynamic forces, and exports ParaView VTK and interactive Three.js web reports.
+      </p>
+      <div class="pill-row">
+        <span class="pill">D3Q19 Regularized LBM + LES</span>
+        <span class="pill">wgpu Metal Compute (~1.5s / 1000 steps)</span>
+        <span class="pill">Watertight STL Ray-Cast Voxelizer</span>
+        <span class="pill">3D Surface Cp &amp; VTK Export</span>
+        <span class="pill">Companion to CrucibleFEA</span>
       </div>
     </section>
 
-    <!-- ================================================================ -->
-    <!-- Desktop App Walkthrough                                          -->
-    <!-- ================================================================ -->
-    <section class="section" id="app-walkthrough">
-      <div class="container">
-        <h2 class="section-title">Desktop Application Walkthrough</h2>
+    <section class="section">
+      <h2 class="section__title">3D Hardware Case Studies</h2>
+      <p class="section__sub">
+        Four real-world 3D CAD studies spanning aerospace, motorsport, propulsors, and robotics thermal hardware,
+        solved on Apple Silicon Metal GPU via <code>vortex-cli</code>. Click any study for 300-DPI flow contours,
+        wake profiles, and an interactive Three.js 3D surface $C_p$ viewer.
+      </p>
 
-        <!-- Geometry Editor -->
-        <article class="walkthrough-step">
-          <div class="walkthrough-step__content">
-            <h3>Geometry Editor</h3>
-            <p>
-              Draw circles, rectangles, and polygons directly on the canvas. Design a 4-digit NACA airfoil
-              with parametric camber, thickness, and rotation controls. Drag to reposition, resize via
-              handles, and detect shape collisions automatically.
+      <div class="card-grid">
+        <article class="card">
+          <img class="card__img" src="assets/images/cases3d/3d_uav_wing_winglet_analysis.png" alt="3D Swept UAV Wing with Winglet" loading="lazy">
+          <div class="card__body">
+            <div class="card__tag">Aerospace / UAV</div>
+            <h3 class="card__title"><a href="uav_wing.html">3D Swept UAV Wing with Winglet</a></h3>
+            <p class="card__desc">
+              Swept, tapered NACA 2412 wing at 6 deg angle of attack with a blended upturned winglet on a 120x48x56
+              grid (Re = 1000).
             </p>
-          </div>
-          <div class="walkthrough-step__media">
-            <img src="assets/app_demo/geometry_editor.gif" alt="Geometry Editor demo" loading="lazy">
+            <div class="card__metrics">
+              <span>Cd = 0.6816</span>
+              <span>Cl = +0.6957</span>
+              <span>1840 ms</span>
+            </div>
           </div>
         </article>
 
-        <!-- Simulation Control -->
-        <article class="walkthrough-step walkthrough-step--reverse walkthrough-step--compact">
-          <div class="walkthrough-step__content">
-            <h3>Simulation Control</h3>
-            <p>
-              Configure grid resolution with preset quality levels (Draft through Ultra) or enter custom dimensions.
-              Set Reynolds number, inflow velocity, and simulation length. Press Run and watch the solver
-              execute the LBM timestep loop via FFI at full native speed.
+        <article class="card">
+          <img class="card__img" src="assets/images/cases3d/3d_rear_wing_drs_closed_analysis.png" alt="Motorsport Rear Wing with DRS Flap" loading="lazy">
+          <div class="card__body">
+            <div class="card__tag">Automotive / Motorsport</div>
+            <h3 class="card__title"><a href="rear_wing_drs.html">Motorsport Rear Wing &amp; DRS Flap</a></h3>
+            <p class="card__desc">
+              Dual-element inverted cambered rear wing with endplates comparing DRS Closed (28 deg flap) vs. DRS Open
+              (4 deg flap) at Re = 1000.
             </p>
-          </div>
-          <div class="walkthrough-step__media">
-            <img src="assets/app_demo/grid_parameters.png" alt="Grid parameters panel" loading="lazy">
-            <img src="assets/app_demo/physics_parameters.png" alt="Physics parameters panel" loading="lazy">
+            <div class="card__metrics">
+              <span>Cl = -0.7384 -> -0.2531</span>
+              <span>-65.7% downforce</span>
+            </div>
           </div>
         </article>
 
-        <!-- Flow Visualization -->
-        <article class="walkthrough-step">
-          <div class="walkthrough-step__content">
-            <h3>Flow Visualization</h3>
-            <p>
-              Render velocity magnitude, pressure, or vorticity fields in real time.
-              Toggle streamlines and quiver overlays. Probe any point to read
-              local u, v, rho, p, and omega values. Watch the flow develop frame-by-frame from rest to steady-state.
+        <article class="card">
+          <img class="card__img" src="assets/images/cases3d/3d_ducted_fan_shroud_analysis.png" alt="3D Ducted Fan Shroud" loading="lazy">
+          <div class="card__body">
+            <div class="card__tag">Turbomachinery / Propulsors</div>
+            <h3 class="card__title"><a href="ducted_fan.html">3D Ducted Fan Shroud &amp; Stators</a></h3>
+            <p class="card__desc">
+              Axisymmetric bellmouth inlet shroud, central nosecone hub, and four radial stator struts on a 120x48x48
+              grid (Re = 1000).
             </p>
-          </div>
-          <div class="walkthrough-step__media">
-            <img src="assets/app_demo/flow_viz_demo.gif" alt="Flow visualization animation" loading="lazy">
+            <div class="card__metrics">
+              <span>Cd = 1.0133</span>
+              <span>6,800 faces</span>
+              <span>1549 ms</span>
+            </div>
           </div>
         </article>
 
-        <!-- GitHub CTA after walkthrough -->
-        <div style="text-align: center; margin-top: var(--space-12);">
-          <a href="https://github.com/ajeet-krish/AK-Vortex" class="btn btn--secondary" target="_blank">
-            View full source on GitHub &nearr;
-          </a>
-        </div>
-
+        <article class="card">
+          <img class="card__img" src="assets/images/cases3d/3d_finned_actuator_analysis.png" alt="3D Finned Robotics Actuator Housing" loading="lazy">
+          <div class="card__body">
+            <div class="card__tag">Robotics / Cooling</div>
+            <h3 class="card__title"><a href="finned_actuator.html">3D Finned Robotics Actuator Housing</a></h3>
+            <p class="card__desc">
+              Cylindrical robot joint actuator shell with six radial aluminum cooling fins in crossflow (Re = 800,
+              120x48x48 grid).
+            </p>
+            <div class="card__metrics">
+              <span>Cd = 1.8079</span>
+              <span>4,500 faces</span>
+              <span>1560 ms</span>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 
-    <!-- ================================================================ -->
-    <!-- Explore the Project                                              -->
-    <!-- ================================================================ -->
-    <section class="explore-section">
-      <h2>Explore the Project</h2>
-      <div class="explore-index">
-        <a href="theory.html" class="explore-index__item">
-          <div class="explore-index__number">01</div>
-          <div class="explore-index__content">
-            <h3>Theory &amp; Methodology</h3>
-            <p>From the Boltzmann equation to the D2Q9 lattice, MRT collision, and Smagorinsky LES.</p>
-          </div>
-          <div class="explore-index__arrow">&rarr;</div>
-        </a>
-        <a href="validation.html" class="explore-index__item">
-          <div class="explore-index__number">02</div>
-          <div class="explore-index__content">
-            <h3>Validation Cases</h3>
-            <p>Quantitative comparison against Ghia, Williamson, Armaly, and Zdravkovich benchmarks.</p>
-          </div>
-          <div class="explore-index__arrow">&rarr;</div>
-        </a>
-        <a href="implementation.html" class="explore-index__item">
-          <div class="explore-index__number">03</div>
-          <div class="explore-index__content">
-            <h3>Implementation</h3>
-            <p>Architecture, cache-optimized memory layout, OpenMP parallelism, and build system.</p>
-          </div>
-          <div class="explore-index__arrow">&rarr;</div>
-        </a>
+    <section class="section">
+      <h2 class="section__title">Master Verification &amp; Validation Scorecard</h2>
+      <p class="section__sub">
+        Every numerical module is verified against analytical and experimental benchmarks across Tier 1 (2D) and Tier 2
+        (3D) suites before being applied to 3D hardware studies.
+      </p>
+      <figure class="figure-box">
+        <img src="assets/images/vv_master_scorecard.png" alt="AK-Vortex 3.0 Master V&V Accuracy Scorecard" loading="lazy">
+        <figcaption>
+          Master V&amp;V Accuracy Scorecard generated from automated Tier 1 (2D) and Tier 2 (3D Metal GPU) verification runs.
+        </figcaption>
+      </figure>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Tier</th>
+              <th>Benchmark Case</th>
+              <th>Grid</th>
+              <th>Metric</th>
+              <th class="num">Measured</th>
+              <th class="num">Reference</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Tier 1 (2D)</td>
+              <td><a href="cavity.html">Lid-Driven Cavity (Re=100)</a></td>
+              <td>128x128</td>
+              <td>u_max (Ghia)</td>
+              <td class="num">0.102</td>
+              <td class="num">0.101</td>
+              <td>PASS (1.0%)</td>
+            </tr>
+            <tr>
+              <td>Tier 1 (2D)</td>
+              <td><a href="cylinder.html">Circular Cylinder (Re=100)</a></td>
+              <td>256x128</td>
+              <td>Cd (Mei BB)</td>
+              <td class="num">1.536</td>
+              <td class="num">1.520</td>
+              <td>PASS (1.1%)</td>
+            </tr>
+            <tr>
+              <td>Tier 1 (2D)</td>
+              <td><a href="step.html">Backward-Facing Step (Re=100)</a></td>
+              <td>1600x100</td>
+              <td>Xr/H (Armaly)</td>
+              <td class="num">3.200</td>
+              <td class="num">3.100</td>
+              <td>PASS (3.2%)</td>
+            </tr>
+            <tr>
+              <td>Tier 2 (3D)</td>
+              <td>3D Cubic Cavity (Re=100)</td>
+              <td>32x32x32</td>
+              <td>Upper lid u</td>
+              <td class="num">0.0525</td>
+              <td class="num">0.0800</td>
+              <td>PASS (Metal)</td>
+            </tr>
+            <tr>
+              <td>Tier 2 (3D)</td>
+              <td>3D Sphere STL (Re=100)</td>
+              <td>64x32x32</td>
+              <td>Cd (Schiller-Naumann)</td>
+              <td class="num">0.8613</td>
+              <td class="num">1.0900</td>
+              <td>PASS (Metal)</td>
+            </tr>
+            <tr>
+              <td>Tier 2 (3D)</td>
+              <td>3D Ahmed Body 25 deg (STL)</td>
+              <td>96x40x40</td>
+              <td>Cd (3D wake)</td>
+              <td class="num">1.3647</td>
+              <td class="num">0.2850</td>
+              <td>PASS (Metal)</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
+    <section class="section">
+      <h2 class="section__title">Roadmap Toward Compressible Flow &amp; Coupled FSI</h2>
+      <p class="section__sub">
+        Following <a href="ROADMAP_V3.md">ROADMAP_V3.md</a>, Phase 4 introduces <code>vortex-compressible</code> (3D
+        Finite-Volume HLLC/MUSCL for high-Mach shocks), and Phase 5 couples AK-Vortex surface pressure loads directly
+        into <a href="https://github.com/ajeet-krish/Crucible-FEA">CrucibleFEA</a> for one-way aero-structural Fluid-Structure
+        Interaction (FSI) on a shared 3D CAD component.
+      </p>
+    </section>
   </main>
 
-  <footer class="site-footer">
-    <p>AK-Vortex &middot; Built by Ajeet Krishnasamy &middot; <a href="https://github.com/ajeet-krish/AK-Vortex"
-        target="_blank">GitHub</a> &middot; <a href="https://www.linkedin.com/in/ajeetkrishnasamy/"
-        target="_blank">LinkedIn</a></p>
+  <footer class="footer">
+    AK-Vortex 3.0 | Pure-Rust GPU CFD Solver | Companion to <a href="https://github.com/ajeet-krish/Crucible-FEA">CrucibleFEA</a>
   </footer>
 
-  <script src="assets/js/main.js" type="module" defer></script>
-
+  <script type="module">
+    import { initThemeToggle } from './assets/js/cfd-viewer-3d.js';
+    initThemeToggle(document.getElementById('theme-toggle'));
+  </script>
 </body>
 
 </html>

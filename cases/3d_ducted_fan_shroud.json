@@ -1,0 +1,23 @@
+{
+  "id": "3d_ducted_fan_shroud",
+  "name": "3D Ducted Fan Shroud & Stator Struts",
+  "dimension": "D3",
+  "backend": "GpuLbm",
+  "grid": { "nx": 120, "ny": 48, "nz": 48, "lx": 2.4, "ly": 1.0, "lz": 1.0 },
+  "fluid": { "reynolds": 1000.0, "mach": 0.05, "gamma": 1.4, "t_ref": 300.0, "u_inflow": 0.06 },
+  "geometry": [
+    {
+      "id": "geo-ducted-fan",
+      "name": "Ducted Fan Shroud",
+      "visible": true,
+      "kind": { "MeshFile": { "path": "cad/ducted_fan_shroud.stl", "format": "Stl" } }
+    }
+  ],
+  "boundaries": [
+    { "id": "bc-inlet", "name": "West Inlet", "target_patch": "west", "kind": { "VelocityInlet": { "velocity": [0.06, 0.0, 0.0] } } },
+    { "id": "bc-outlet", "name": "East Outlet", "target_patch": "east", "kind": { "PressureOutlet": { "p_gauge": 0.0 } } }
+  ],
+  "wall_treatment": "FreeSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": null
+}

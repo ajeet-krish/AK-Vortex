@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Finned Robotics Actuator Housing | AK-Vortex 3.0</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/report.css">
+</head>
+
+<body>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <a href="index.html" class="brand">AK-Vortex <span class="brand__badge">v3.0 Metal GPU</span></a>
+      <nav class="nav">
+        <a href="index.html">Overview</a>
+        <a href="uav_wing.html">UAV Wing</a>
+        <a href="rear_wing_drs.html">Rear Wing DRS</a>
+        <a href="ducted_fan.html">Ducted Fan</a>
+        <a href="finned_actuator.html" class="active">Finned Actuator</a>
+      </nav>
+      <button id="theme-toggle" class="theme-btn" type="button">Dark Mode</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero__kicker">Case Study 04 | Robotics &amp; Thermal Cooling</div>
+      <h1>3D Finned Robotics Actuator Housing in Crossflow</h1>
+      <p>
+        A cylindrical robotics joint actuator housing with six radial aluminum cooling fins
+        (<code>cad/finned_actuator_housing.stl</code>) under forced crossflow at Re = 800, characterizing fin-tip
+        acceleration, inter-fin wake recirculation, and aerodynamic pressure drag.
+      </p>
+    </section>
+
+    <section class="section">
+      <h2 class="section__title">Interactive 3D Surface Pressure ($C_p$) Viewer</h2>
+      <div class="viewer-shell">
+        <div class="viewer-toolbar">
+          <span class="viewer-toolbar__title" id="viewer-status">Loading 3D surface Cp...</span>
+          <div class="viewer-controls">
+            <button class="btn-sm active" id="btn-rotate" type="button">Auto-Rotate</button>
+            <button class="btn-sm" id="btn-reset" type="button">Reset View</button>
+          </div>
+        </div>
+        <div class="viewer-canvas" id="viewer-3d"></div>
+        <div class="viewer-colorbar">
+          <span id="cp-min">Cp = -2.55</span>
+          <div class="viewer-colorbar__bar"></div>
+          <span id="cp-max">Cp = +1.13</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section__title">Mid-Plane Flow Contours &amp; Wake Profile</h2>
+      <figure class="figure-box">
+        <img src="assets/images/cases3d/3d_finned_actuator_analysis.png" alt="Finned Actuator Housing flow analysis">
+        <figcaption>
+          Crossflow separation off the radial cooling fins, showing high-velocity tip jets ($|V|/U_\infty$ up to 1.65)
+          and a broad low-pressure wake behind the housing.
+        </figcaption>
+      </figure>
+    </section>
+
+    <section class="section">
+      <h2 class="section__title">Measured Solver Telemetry &amp; Summary</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Parameter / Metric</th>
+              <th class="num">Measured Value</th>
+              <th>Engineering Interpretation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Grid Resolution / Backend</td>
+              <td class="num">120 x 48 x 48 (Metal GPU)</td>
+              <td>276,480 total cells solved in 1,560 ms (1,000 steps)</td>
+            </tr>
+            <tr>
+              <td>Voxelized Solid / Surface Faces</td>
+              <td class="num">5,568 cells / 4,500 faces</td>
+              <td>Cylindrical core + 6 radial cooling fins</td>
+            </tr>
+            <tr>
+              <td>Drag / Lift Coefficient ($C_D$ / $C_L$)</td>
+              <td class="num">1.8079 / 0.0000</td>
+              <td>Bluff-body finned drag with zero net lift due to top-bottom symmetry</td>
+            </tr>
+            <tr>
+              <td>Peak Velocity / Surface $C_p$</td>
+              <td class="num">0.0992 / [-2.546, +1.130]</td>
+              <td>Fin-tip suction (-2.546) and windward fin stagnation (+1.130)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">AK-Vortex 3.0 | <a href="index.html">Back to Overview</a></footer>
+
+  <script type="module">
+    import { CfdViewer3D, initThemeToggle } from './assets/js/cfd-viewer-3d.js';
+    initThemeToggle(document.getElementById('theme-toggle'));
+
+    const viewer = new CfdViewer3D(document.getElementById('viewer-3d'), {
+      minLabel: document.getElementById('cp-min'),
+      maxLabel: document.getElementById('cp-max'),
+      statusEl: document.getElementById('viewer-status'),
+    });
+    viewer.load('./assets/data/cases3d/3d_finned_actuator_web.json');
+
+    const btnRot = document.getElementById('btn-rotate');
+    btnRot.addEventListener('click', () => {
+      const next = !viewer.autoRotate;
+      viewer.setAutoRotate(next);
+      btnRot.classList.toggle('active', next);
+    });
+    document.getElementById('btn-reset').addEventListener('click', () => viewer.resetView());
+  </script>
+</body>
+
+</html>
