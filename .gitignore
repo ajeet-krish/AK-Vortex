@@ -22,3 +22,7 @@ graphify-out/
 
 # Cargo build output (pure Rust workspace)
 target/
+
+# Web SPA dependencies
+web/node_modules/
+web/.vite/

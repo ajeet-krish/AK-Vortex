@@ -1,0 +1,79 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-canvas: #F8F6F1;
+    --bg-plate: #FFFFFF;
+    --bg-tint: #EFECE4;
+    --ink-primary: #141413;
+    --ink-secondary: #3F3E3B;
+    --ink-muted: #6E6C66;
+    --rule-hairline: #D8D3C8;
+    --rule-strong: #141413;
+    --accent-blueprint: #1B4965;
+    --accent-vermilion: #B83A2D;
+  }
+
+  .dark {
+    --bg-canvas: #121316;
+    --bg-plate: #181A1F;
+    --bg-tint: #1F2229;
+    --ink-primary: #EAE6DF;
+    --ink-secondary: #B3AEA5;
+    --ink-muted: #837E75;
+    --rule-hairline: rgba(234, 230, 223, 0.14);
+    --rule-strong: #EAE6DF;
+    --accent-blueprint: #6EA8C8;
+    --accent-vermilion: #E06D5E;
+  }
+
+  body {
+    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+  }
+
+  code, pre, .font-mono {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.font-serif-body {
+  font-family: 'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif;
+}
+
+.font-sans-ui {
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.prose-monograph p {
+  font-family: 'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif;
+  font-size: 1.03rem;
+  line-height: 1.74;
+  color: var(--ink-secondary);
+}
+
+.katex-display {
+  margin: 1rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.35rem 0;
+  max-width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
