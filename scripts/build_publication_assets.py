@@ -247,6 +247,18 @@ def trace_streamlines_3d(
     return streamlines
 
 
+def read_case_u_ref(case_id: str, is_compressible: bool) -> float:
+    case_path = os.path.join("cases", f"{case_id}.json")
+    if os.path.exists(case_path):
+        with open(case_path) as f:
+            cfg = json.load(f)
+        fluid = cfg.get("fluid", {})
+        if is_compressible:
+            return float(fluid.get("mach", fluid.get("u_inflow", 2.5)))
+        return float(fluid.get("u_inflow", 0.06))
+    return 2.5 if is_compressible else 0.06
+
+
 def export_paraview_mesh_json(
     case_id: str, title: str, stl_path: str, lx: float, ly: float, lz: float, is_compressible: bool = False
 ):
@@ -258,11 +270,9 @@ def export_paraview_mesh_json(
         surf = json.load(f)
 
     nx, ny, nz = snap["nx"], snap["ny"], snap["nz"]
+    u_ref = read_case_u_ref(case_id, is_compressible)
     if is_compressible:
         spd_arr = read_mach_3d(out_dir, (nz, ny, nx))
-        u_ref = 2.5
-    else:
-        u_ref = 0.06
 
     p_inf = surf["p_inf"]
     q_inf = max(surf["q_inf"], 1e-8)
@@ -393,7 +403,7 @@ def plot_3d_case_figures(
     z_mid = nz // 2
     z_phys = (z_mid + 0.5) / nz * lz
     cad_loops = slice_stl_polygons(raw_tris, z_phys)
-    u_ref = 2.5 if is_compressible else 0.06
+    u_ref = read_case_u_ref(case_id, is_compressible)
     x_grid = np.linspace(0.0, lx, nx)
     y_grid = np.linspace(0.0, ly, ny)
     X, Y = np.meshgrid(x_grid, y_grid)
@@ -446,7 +456,7 @@ def plot_3d_case_figures(
     # 3. Quantitative curve
     fig, ax = plt.subplots(figsize=(9.5, 3.8), dpi=300)
     if is_compressible:
-        pr_line = 1.0 + 0.5 * 1.4 * (2.5 ** 2) * cp_arr[z_mid, ny // 2, :]
+        pr_line = 1.0 + 0.5 * 1.4 * (u_ref ** 2) * cp_arr[z_mid, ny // 2, :]
         ma_line = spd_arr[z_mid, ny // 2, :]
         ax.plot(x_grid, ma_line, label="Centerline Mach", color="#1b4965", lw=2.0)
         ax.plot(x_grid, pr_line, label="Static Pressure Ratio p / p_inf", color="#b83a2d", lw=1.8, ls="--")
@@ -502,14 +512,323 @@ def plot_drs_comparison():
     plt.close(fig)
 
 
+def export_reentry_fsi_handoff():
+    """Export CrucibleFEA one-way FSI surface pressure load handoff for Re-entry Capsule (AoA=15)."""
+    cid = "3d_reentry_capsule_a15"
+    out_dir = os.path.join("output", cid)
+    with open(os.path.join(out_dir, "surface_cp.json")) as f:
+        surf = json.load(f)
+    with open(os.path.join(out_dir, "meta.json")) as f:
+        meta = json.load(f)
+
+    p_inf = float(surf["p_inf"])
+    q_inf = float(surf["q_inf"])
+    samples = surf["samples"]
+
+    # Map normalized solver pressures to physical re-entry dynamic pressure (q_inf_phys = 45,000 Pa at Ma=3.0)
+    p_inf_phys = 12000.0
+    q_inf_phys = 0.5 * 1.4 * p_inf_phys * (3.0 ** 2)
+
+    faces = []
+    f_total = np.zeros(3, dtype=np.float64)
+    p_gauge_max = -1e18
+    p_gauge_min = 1e18
+    for s in samples:
+        cp = float(s["cp"])
+        n = np.array([s["nx"], s["ny"], s["nz"]], dtype=np.float64)
+        area_m2 = float(s["area"])
+        p_gauge = cp * q_inf_phys
+        p_abs = p_inf_phys + p_gauge
+        p_gauge_max = max(p_gauge_max, p_gauge)
+        p_gauge_min = min(p_gauge_min, p_gauge)
+        f_total += (-p_gauge * area_m2) * n
+        faces.append({
+            "centroid": [s["x"], s["y"], s["z"]],
+            "normal": [s["nx"], s["ny"], s["nz"]],
+            "area_m2": round(area_m2, 6),
+            "cp": round(cp, 4),
+            "p_gauge_pa": round(p_gauge, 2),
+            "p_abs_pa": round(p_abs, 2),
+        })
+
+    fsi_payload = {
+        "schema": "ak-vortex-crucible-fsi-v1",
+        "source_case": cid,
+        "mach": 3.0,
+        "aoa_deg": 15.0,
+        "p_inf_pa": p_inf_phys,
+        "q_inf_pa": round(q_inf_phys, 2),
+        "n_surface_faces": len(faces),
+        "peak_stagnation_gauge_pa": round(p_gauge_max, 2),
+        "min_wake_gauge_pa": round(p_gauge_min, 2),
+        "integrated_force_n": [round(float(x), 2) for x in f_total],
+        "cd": round(meta["cd"], 4),
+        "cl": round(meta["cl"], 4),
+        "faces": faces,
+    }
+    fsi_path = os.path.join(out_dir, "fsi_surface_loads.json")
+    with open(fsi_path, "w") as f:
+        json.dump(fsi_payload, f)
+
+    summary_payload = {k: v for k, v in fsi_payload.items() if k != "faces"}
+    os.makedirs(WEB_DATA_DIR, exist_ok=True)
+    with open(os.path.join(WEB_DATA_DIR, f"{cid}_fsi.json"), "w") as f:
+        json.dump(summary_payload, f, indent=2)
+    print(f"Exported CrucibleFEA FSI handoff: {fsi_path} (faces={len(faces)}, peak_dp={p_gauge_max:.1f} Pa)")
+    return summary_payload
+
+
+def plot_reentry_capsule_study():
+    """Numerical Schlieren (|grad rho|) and force comparison for Re-entry Capsule AoA=0 vs AoA=15."""
+    cases = [
+        ("3d_reentry_capsule_a0", "cad/reentry_capsule_a0.stl", "AoA = 0 deg (Ballistic Trim)"),
+        ("3d_reentry_capsule_a15", "cad/reentry_capsule_a15.stl", "AoA = 15 deg (Lifting Re-entry)"),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(12.0, 4.4), dpi=300)
+    dx = 2.4 / 144.0
+    dy = 1.0 / 68.0
+    R_cap = 0.22
+    billig_delta_r = 0.143 * np.exp(3.24 / (3.0 ** 2))
+    measured_standoffs = {}
+
+    for ax, (cid, stl_path, label) in zip(axes, cases):
+        snap, _u, _v, _w, _spd, rho, _p, sol = read_snapshot_3d(os.path.join("output", cid))
+        nz, ny, nx = snap["nz"], snap["ny"], snap["nx"]
+        z_mid = nz // 2
+        rho_sl = rho[z_mid].copy()
+        grad_y, grad_x = np.gradient(rho_sl, dy, dx)
+        schlieren = np.sqrt(grad_x ** 2 + grad_y ** 2)
+        schlieren[sol[z_mid] > 0] = 0.0
+        vmax = float(np.percentile(schlieren, 99.0))
+        x_grid = np.linspace(0.0, 2.4, nx)
+        y_grid = np.linspace(0.0, 1.0, ny)
+        X, Y = np.meshgrid(x_grid, y_grid)
+        ax.contourf(X, Y, np.clip(schlieren, 0.0, vmax), levels=64, cmap="bone_r")
+        tris = read_binary_stl(stl_path)
+        loops = slice_stl_polygons(tris, (z_mid + 0.5) / nz * 1.0)
+        draw_cad_polygons(ax, loops)
+
+        # Measure bow shock x-location along centerline (y = ny//2) ahead of nose
+        rho_line = rho_sl[ny // 2, :]
+        sol_line = sol[z_mid, ny // 2, :]
+        nose_idx = int(np.argmax(sol_line > 0))
+        shock_idx = int(np.argmax(rho_line[:max(nose_idx, 1)] > 1.35 * rho_line[2]))
+        if nose_idx > shock_idx > 0:
+            delta_m = (nose_idx - shock_idx) * dx
+            measured_standoffs[cid] = round(float(delta_m / R_cap), 3)
+            ax.axvline(shock_idx * dx, color="#b83a2d", ls="--", lw=1.1, alpha=0.85)
+            ax.text(0.04, 0.91, f"delta/R = {measured_standoffs[cid]:.3f} (Billig: {billig_delta_r:.3f})",
+                    transform=ax.transAxes, fontsize=8.5, fontweight="bold", color="#b83a2d",
+                    bbox=dict(boxstyle="round,pad=0.25", facecolor="#ffffff", edgecolor="#b83a2d", alpha=0.85))
+
+        ax.set_title(f"{label} (Ma = 3.0)", fontsize=10.5, fontweight="bold")
+        ax.set_xlabel("Streamwise x (m)")
+        ax.set_ylabel("Vertical y (m)")
+        ax.set_xlim(0.25, 1.95)
+        ax.set_ylim(0.05, 0.95)
+
+    plt.suptitle("Numerical Schlieren |grad rho|: Detached Bow Shock & Wake Expansion", fontsize=12, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(os.path.join(WEB_IMG_3D_DIR, "reentry_capsule_schlieren.png"), dpi=300)
+    plt.close(fig)
+
+    with open("output/3d_reentry_capsule_a0/meta.json") as f:
+        m0 = json.load(f)
+    with open("output/3d_reentry_capsule_a15/meta.json") as f:
+        m15 = json.load(f)
+    fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.8), dpi=300)
+    labels = ["AoA = 0 deg", "AoA = 15 deg"]
+    x = np.arange(2)
+    w = 0.34
+    b1 = axes[0].bar(x - w / 2, [m0["cd"], m15["cd"]], width=w, label="Wave + Base Drag (Cd)", color="#1b4965")
+    b2 = axes[0].bar(x + w / 2, [abs(m0["cl"]), abs(m15["cl"])], width=w, label="|Lift| (|Cl|)", color="#b83a2d")
+    axes[0].set_xticks(x)
+    axes[0].set_xticklabels(labels)
+    axes[0].set_ylabel("Force Coefficient")
+    axes[0].set_title("Aerodynamic Force Comparison (Ma = 3.0)", fontsize=10.5, fontweight="bold")
+    axes[0].grid(axis="y", alpha=0.3)
+    axes[0].legend(fontsize=8.5)
+    for b in list(b1) + list(b2):
+        axes[0].text(b.get_x() + b.get_width() / 2, b.get_height() + 0.025, f"{b.get_height():.3f}", ha="center", fontsize=8.5)
+
+    ld_vals = [abs(m0["cl"]) / max(m0["cd"], 1e-6), abs(m15["cl"]) / max(m15["cd"], 1e-6)]
+    b3 = axes[1].bar(labels, ld_vals, width=0.45, color=["#6e6c66", "#1b7f5a"])
+    axes[1].set_ylabel("Cross-Range |L / D|")
+    axes[1].set_title("Hypersonic / Supersonic Trim Efficiency", fontsize=10.5, fontweight="bold")
+    axes[1].grid(axis="y", alpha=0.3)
+    for b in b3:
+        axes[1].text(b.get_x() + b.get_width() / 2, b.get_height() + 0.002, f"{b.get_height():.4f}", ha="center", fontsize=8.5)
+    plt.tight_layout()
+    plt.savefig(os.path.join(WEB_IMG_3D_DIR, "reentry_capsule_comparison.png"), dpi=300)
+    plt.close(fig)
+    return {"billig_delta_r": round(float(billig_delta_r), 3), "measured_delta_r": measured_standoffs}
+
+
+def plot_dsi_sduct_study():
+    """Aerodynamic Interface Plane (AIP, x=1.55) cross-sectional Mach distortion for DSI S-Duct."""
+    cases = [
+        ("3d_dsi_sduct_baseline", "Baseline Smooth S-Duct"),
+        ("3d_dsi_sduct_vg", "S-Duct w/ 4 Vortex Generators"),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 4.3), dpi=300)
+    aip_stats = {}
+    for ax, (cid, label) in zip(axes, cases):
+        out_dir = os.path.join("output", cid)
+        snap, _u, _v, _w, _spd, _rho, p_arr, sol = read_snapshot_3d(out_dir)
+        nx, ny, nz = snap["nx"], snap["ny"], snap["nz"]
+        ma_arr = read_mach_3d(out_dir, (nz, ny, nx))
+        ix_aip = int(1.55 / 2.4 * nx)
+        ma_slice = ma_arr[:, :, ix_aip]
+        sol_slice = sol[:, :, ix_aip]
+
+        # Extract internal bore mask centered around (y=0.57, z=0.50), r <= 0.13
+        yy = np.linspace(0.0, 1.0, ny)[:, None]
+        zz = np.linspace(0.0, 1.0, nz)[None, :]
+        # Note ma_slice shape is (nz, ny)
+        zg = np.linspace(0.0, 1.0, nz)[:, None]
+        yg = np.linspace(0.0, 1.0, ny)[None, :]
+        bore = (((yg - 0.57) ** 2 + (zg - 0.50) ** 2) <= 0.135 ** 2) & (sol_slice == 0)
+        ma_bore = ma_slice[bore]
+        mean_ma = float(ma_bore.mean()) if ma_bore.size else 0.0
+        std_ma = float(ma_bore.std()) if ma_bore.size else 0.0
+        p_bore = p_arr[:, :, ix_aip][bore]
+        dc_idx = float((p_bore.max() - p_bore.min()) / max(abs(p_bore.mean()), 1e-6)) if p_bore.size else 0.0
+        aip_stats[cid] = {"mean_mach": round(mean_ma, 4), "mach_std": round(std_ma, 4), "p_spread": round(dc_idx, 4)}
+
+        Y_g, Z_g = np.meshgrid(np.linspace(0.0, 1.0, ny), np.linspace(0.0, 1.0, nz))
+        cf = ax.contourf(Z_g, Y_g, ma_slice, levels=np.linspace(0.0, 1.85, 64), cmap="inferno", extend="max")
+        ax.contour(Z_g, Y_g, sol_slice, levels=[0.5], colors="#ffffff", linewidths=1.5)
+        ax.set_xlim(0.25, 0.75)
+        ax.set_ylim(0.32, 0.82)
+        ax.set_aspect("equal")
+        ax.set_xlabel("Spanwise z (m)")
+        ax.set_ylabel("Vertical y (m)")
+        ax.set_title(f"{label}\nAIP Mean Ma = {mean_ma:.3f}, std = {std_ma:.3f}", fontsize=10, fontweight="bold")
+        fig.colorbar(cf, ax=ax, fraction=0.046, pad=0.03, label="Mach Number")
+
+    plt.suptitle("DSI S-Duct Compressor Face / AIP (x = 1.55 m) Flow Uniformity", fontsize=11.5, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(os.path.join(WEB_IMG_3D_DIR, "dsi_sduct_aip.png"), dpi=300)
+    plt.close(fig)
+    return aip_stats
+
+
+def plot_venturi_diffuser_study():
+    """Underbody centerline Cp(x) suction curve and force/efficiency comparison for Venturi Diffuser."""
+    with open("output/3d_venturi_diffuser_baseline/meta.json") as f:
+        mb = json.load(f)
+    with open("output/3d_venturi_diffuser_straked/meta.json") as f:
+        ms = json.load(f)
+
+    fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.1), dpi=300)
+    for cid, label, col, ls in [
+        ("3d_venturi_diffuser_baseline", "Baseline Flat Floor", "#6e6c66", "--"),
+        ("3d_venturi_diffuser_straked", "Venturi + 15 deg Straked Diffuser", "#1b4965", "-"),
+    ]:
+        out_dir = os.path.join("output", cid)
+        snap, _u, _v, _w, _spd, _rho, p_arr, sol = read_snapshot_3d(out_dir)
+        with open(os.path.join(out_dir, "surface_cp.json")) as f:
+            surf = json.load(f)
+        nx, ny, nz = snap["nx"], snap["ny"], snap["nz"]
+        z_mid = nz // 2
+        iy_probe = int(0.08 * ny)
+        cp_arr = (p_arr - surf["p_inf"]) / max(surf["q_inf"], 1e-8)
+        x_grid = np.linspace(0.0, 2.5, nx)
+        axes[0].plot(x_grid, cp_arr[z_mid, iy_probe, :], label=label, color=col, lw=2.0, ls=ls)
+
+    axes[0].axhline(0.0, color="#141413", lw=0.8, alpha=0.4)
+    axes[0].axvspan(0.78, 1.15, color="#1b4965", alpha=0.07, label="Venturi Throat Zone")
+    axes[0].axvspan(1.15, 1.78, color="#1b7f5a", alpha=0.07, label="Diffuser Expansion Zone")
+    axes[0].set_xlim(0.2, 2.1)
+    axes[0].set_xlabel("Streamwise x (m)")
+    axes[0].set_ylabel("Underbody Pressure Coefficient Cp")
+    axes[0].set_title("Underbody Ground-Effect Suction Profile (y = 0.08 m)", fontsize=10.5, fontweight="bold")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend(fontsize=8)
+
+    labels = ["Flat Floor", "Venturi + Strakes"]
+    dfs = [-mb["cl"], -ms["cl"]]
+    cds = [mb["cd"], ms["cd"]]
+    x = np.arange(2)
+    w = 0.34
+    b1 = axes[1].bar(x - w / 2, dfs, width=w, label="Downforce (-Cl)", color="#1b4965")
+    b2 = axes[1].bar(x + w / 2, cds, width=w, label="Drag (Cd)", color="#b83a2d")
+    axes[1].axhline(0.0, color="#141413", lw=0.8)
+    axes[1].set_xticks(x)
+    axes[1].set_xticklabels(labels)
+    axes[1].set_ylabel("Force Coefficient")
+    axes[1].set_title("Downforce vs. Drag Trade-Off", fontsize=10.5, fontweight="bold")
+    axes[1].grid(axis="y", alpha=0.3)
+    axes[1].legend(fontsize=8.5)
+    for b in list(b1) + list(b2):
+        val = b.get_height()
+        y_txt = val + 0.08 if val >= 0 else val - 0.22
+        axes[1].text(b.get_x() + b.get_width() / 2, y_txt, f"{val:.3f}", ha="center", fontsize=8.5)
+
+    plt.tight_layout()
+    plt.savefig(os.path.join(WEB_IMG_3D_DIR, "venturi_diffuser_comparison.png"), dpi=300)
+    plt.close(fig)
+
+
+def plot_tesla_valve_study():
+    """Axial cross-section-averaged pressure profile and diodicity for 3D Tesla Valve."""
+    fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.0), dpi=300)
+    dps = {}
+    for cid, label, col, ls in [
+        ("3d_tesla_valve_forward", "Forward Flow (Low Resistance)", "#1b7f5a", "-"),
+        ("3d_tesla_valve_reverse", "Reverse Flow (Diode Blocking)", "#b83a2d", "--"),
+    ]:
+        out_dir = os.path.join("output", cid)
+        snap, _u, _v, _w, _spd, _rho, p_arr, sol = read_snapshot_3d(out_dir)
+        nx, ny, nz = snap["nx"], snap["ny"], snap["nz"]
+        x_grid = np.linspace(0.0, 2.4, nx)
+        p_ax = np.array([
+            float(p_arr[:, :, ix][sol[:, :, ix] == 0].mean()) if np.any(sol[:, :, ix] == 0) else 0.0
+            for ix in range(nx)
+        ])
+        p_norm = p_ax - p_ax[-10]
+        dps[cid] = float(p_ax[10:20].mean() - p_ax[-20:-10].mean())
+        axes[0].plot(x_grid, p_norm * 1e3, label=label, color=col, lw=2.1, ls=ls)
+
+    axes[0].axvspan(0.28, 2.12, color="#6e6c66", alpha=0.08, label="3-Stage Valve Core")
+    axes[0].set_xlabel("Axial x (m)")
+    axes[0].set_ylabel("Gauge Pressure p - p_out (x 1e-3 l.u.)")
+    axes[0].set_title("Axial Pressure Drop Across 3-Stage Tesla Valve", fontsize=10.5, fontweight="bold")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend(fontsize=8.5)
+
+    dp_fwd = dps["3d_tesla_valve_forward"]
+    dp_rev = dps["3d_tesla_valve_reverse"]
+    diodicity = dp_rev / max(dp_fwd, 1e-9)
+    bars = axes[1].bar(["Forward dP", "Reverse dP"], [dp_fwd * 1e3, dp_rev * 1e3], width=0.45, color=["#1b7f5a", "#b83a2d"])
+    axes[1].set_ylabel("Total Pressure Drop dP (x 1e-3 l.u.)")
+    axes[1].set_title(f"Fluidic Diodicity Di = dP_rev / dP_fwd = {diodicity:.3f}", fontsize=10.5, fontweight="bold")
+    axes[1].grid(axis="y", alpha=0.3)
+    for b in bars:
+        axes[1].text(b.get_x() + b.get_width() / 2, b.get_height() + 0.8, f"{b.get_height():.2f}", ha="center", fontsize=9)
+
+    plt.tight_layout()
+    plt.savefig(os.path.join(WEB_IMG_3D_DIR, "tesla_valve_comparison.png"), dpi=300)
+    plt.close(fig)
+    return {"dp_forward": round(dp_fwd, 6), "dp_reverse": round(dp_rev, 6), "diodicity": round(diodicity, 4)}
+
+
 if __name__ == "__main__":
     cases_3d = [
+        ("3d_reentry_capsule_a0", "3D Blunt Re-entry Capsule (Ma=3.0, AoA=0)", "cad/reentry_capsule_a0.stl", 2.4, 1.0, 1.0, True),
+        ("3d_reentry_capsule_a15", "3D Blunt Re-entry Capsule (Ma=3.0, AoA=15)", "cad/reentry_capsule_a15.stl", 2.4, 1.0, 1.0, True),
+        ("3d_dsi_sduct_baseline", "3D DSI & S-Duct Intake (Baseline, Ma=1.6)", "cad/dsi_sduct_baseline.stl", 2.4, 1.0, 1.0, True),
+        ("3d_dsi_sduct_vg", "3D DSI & S-Duct Intake (Vortex Generators, Ma=1.6)", "cad/dsi_sduct_vg.stl", 2.4, 1.0, 1.0, True),
+        ("3d_venturi_diffuser_baseline", "3D Formula Underbody (Baseline Flat Floor)", "cad/venturi_diffuser_baseline.stl", 2.5, 1.0, 1.0, False),
+        ("3d_venturi_diffuser_straked", "3D Formula Underbody Venturi + Straked Diffuser", "cad/venturi_diffuser_straked.stl", 2.5, 1.0, 1.0, False),
+        ("3d_tesla_valve_forward", "3D 3-Stage Tesla Valve (Forward Flow)", "cad/tesla_valve_forward.stl", 2.4, 1.0, 1.0, False),
+        ("3d_tesla_valve_reverse", "3D 3-Stage Tesla Valve (Reverse Flow)", "cad/tesla_valve_reverse.stl", 2.4, 1.0, 1.0, False),
         ("3d_uav_wing_winglet", "3D Swept UAV Wing with Winglet", "cad/uav_wing_winglet.stl", 2.5, 1.0, 1.2, False),
         ("3d_rear_wing_drs_closed", "3D Motorsport Rear Wing (DRS Closed)", "cad/rear_wing_drs_closed.stl", 2.5, 1.0, 1.0, False),
         ("3d_rear_wing_drs_open", "3D Motorsport Rear Wing (DRS Open)", "cad/rear_wing_drs_open.stl", 2.5, 1.0, 1.0, False),
         ("3d_ducted_fan_shroud", "3D Ducted Fan Shroud & Stators", "cad/ducted_fan_shroud.stl", 2.4, 1.0, 1.0, False),
         ("3d_finned_actuator", "3D Finned Robotics Actuator Housing", "cad/finned_actuator_housing.stl", 2.4, 1.0, 1.0, False),
-        ("3d_titanium_grid_fin_m25", "3D Supersonic Titanium Grid Fin (Ma=2.5)", "cad/titanium_grid_fin.stl", 2.4, 1.0, 1.0, True),
+        ("3d_titanium_grid_fin_m25", "3D Supersonic Titanium Grid Fin (Ma=2.5)", "cad/titanium_grid_fin.stl", 0.6, 0.45, 0.45, True),
         ("bench_3d_sphere_stl_re100", "3D Sphere STL Benchmark (Re=100)", "cad/sphere_d025.stl", 2.0, 1.0, 1.0, False),
         ("bench_3d_ahmed_25deg", "3D Ahmed Body 25 deg Slant (STL)", "cad/ahmed_body_25deg.stl", 2.5, 1.0, 1.0, False),
     ]
@@ -532,6 +851,11 @@ if __name__ == "__main__":
     shutil.copyfile(os.path.join(WEB_IMG_3D_DIR, "bench_3d_sphere_stl_re100_velocity.png"), os.path.join(WEB_IMG_BENCH_DIR, "3d_sphere_re100.png"))
     shutil.copyfile(os.path.join(WEB_IMG_3D_DIR, "bench_3d_ahmed_25deg_velocity.png"), os.path.join(WEB_IMG_BENCH_DIR, "3d_ahmed_25deg.png"))
     plot_drs_comparison()
+    summary["reentry_analytics"] = plot_reentry_capsule_study()
+    summary["reentry_fsi"] = export_reentry_fsi_handoff()
+    summary["dsi_aip"] = plot_dsi_sduct_study()
+    plot_venturi_diffuser_study()
+    summary["tesla_analytics"] = plot_tesla_valve_study()
 
     with open("web/public/assets/data/metrics_summary.json", "w") as f:
         json.dump(summary, f, indent=2)

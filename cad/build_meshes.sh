@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 
 echo "Building OpenCASCADE STEP + curvature-refined STL meshes via Gmsh..."
 for geo in cad/*.geo; do
+  if [ "$geo" = "cad/grid_fin.geo" ]; then
+    continue
+  fi
   base="${geo%.geo}"
   gmsh "$geo" -0 -o "${base}.step" >/dev/null
   gmsh "$geo" -2 -format stl -bin -o "${base}.stl" >/dev/null

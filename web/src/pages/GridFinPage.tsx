@@ -17,18 +17,18 @@ export const GridFinPage: React.FC = () => {
     <MonographChapter
       chapterLabel="Chapter 05 | High-Mach Supersonic Compressible FVM"
       title="3D Supersonic Titanium Grid Fin (Ma = 2.5)"
-      lead="What happens when a 9-cell titanium waffle grid fin hits Mach 2.5 supersonic flow? Using AK-Vortex's dedicated 3D Finite-Volume Euler solver (HLLC + MUSCL + SSP-RK2) on a 112x56x56 grid, this study resolves bow-shock compression, cell-to-cell oblique shocks, and wave drag."
+      lead="What happens when CrucibleFEA's titanium waffle grid fin hits Mach 2.5 supersonic flow? Using AK-Vortex's dedicated 3D Finite-Volume Euler solver (HLLC + MUSCL + SSP-RK2) on a 160x80x80 grid (1:1 physical meter scale), this study resolves bow-shock compression, cell-to-cell oblique shocks, and supersonic expansion jets."
     >
       <StudyMetadataStrip
-        cadFile="cad/titanium_grid_fin.stl"
+        cadFile="cad/grid_fin.step (shared with CrucibleFEA)"
         caseFile="cases/3d_titanium_grid_fin_m25.json"
-        meshSummary="144 x 68 x 68 (665,856 cells)"
-        solverSummary="Compressible-FVM-3D (HLLC/MUSCL, 4,765 ms)"
+        meshSummary="160 x 80 x 80 (1,024,000 cells)"
+        solverSummary="Compressible-FVM-3D (HLLC/MUSCL, 8,540 ms)"
       />
 
       <ReportSection number="5.1" title="Supersonic Lattice Shock Physics">
         <MarginNote label="FSI Target">
-          Top candidate for Phase 5 one-way FSI coupling with CrucibleFEA Chapter 07 (Titanium Grid Fin).
+          Shared 1:1 physical-meter CAD (<code>cad/grid_fin.step</code> + <code>cad/grid_fin.msh</code> T10 structural mesh) from CrucibleFEA Chapter 07, rigid-body rotated <code>(x,y,z) {'->'} (z,x,y)</code> so the 50 mm waffle chord faces <code>+X</code> Mach 2.5 flow for Phase 5 one-way FSI coupling.
         </MarginNote>
         <p>
           Reusable launch vehicle boosters deploy titanium lattice grid fins to steer through supersonic and hypersonic
@@ -76,18 +76,18 @@ export const GridFinPage: React.FC = () => {
 
       <BooktabsTable
         tableNumber="Table 5.1"
-        caption="Measured 3D compressible FVM telemetry for the Titanium Grid Fin at Ma = 2.5 (112x56x56, 280 SSP-RK2 steps)."
+        caption="Measured 3D compressible FVM telemetry for the CrucibleFEA Titanium Grid Fin at Ma = 2.5 (160x80x80, 300 SSP-RK2 steps)."
         columns={[
           { key: 'metric', header: 'Measurement' },
           { key: 'value', header: 'Measured Value', align: 'right', mono: true },
           { key: 'notes', header: 'Engineering Interpretation' },
         ]}
         rows={[
-          { metric: 'Domain Grid / Solver', value: '144x68x68 (HLLC/MUSCL)', notes: '665,856 cells solved in 4,765 ms' },
-          { metric: 'Voxelized Solid / Surface Faces', value: '14,968 / 10,350', notes: 'OpenCASCADE 9-cell titanium lattice frame + root shaft' },
-          { metric: 'Wave Drag Coefficient (Cd)', value: '1.6707', notes: 'Supersonic wave drag across leading lattice edges' },
-          { metric: 'Lift Coefficient (Cl)', value: '+0.1380', notes: 'Asymmetry from lower mounting shaft' },
-          { metric: 'Peak Speed (a_inf = 1.0)', value: '3.0359', notes: 'Local expansion acceleration downstream of fin ribs' },
+          { metric: 'Domain Grid / Solver', value: '160x80x80 (HLLC/MUSCL)', notes: '1,024,000 cells (0.60 x 0.45 x 0.45 m) solved in 8,540 ms' },
+          { metric: 'Voxelized Solid / Surface Faces', value: '7,785 / 16,220', notes: 'CrucibleFEA OpenCASCADE titanium lattice frame + root shaft (16,778 STL tris)' },
+          { metric: 'Wave Drag Coefficient (Cd)', value: '1.4564', notes: 'Supersonic wave drag across leading lattice edges' },
+          { metric: 'Lift Coefficient (Cl)', value: '+0.0844', notes: 'Asymmetry from lower mounting root block' },
+          { metric: 'Peak Speed (a_inf = 1.0)', value: '2.8560', notes: 'Local Prandtl-Meyer expansion acceleration through lattice cells' },
         ]}
       />
     </MonographChapter>

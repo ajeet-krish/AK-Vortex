@@ -1,25 +1,16 @@
 SetFactory("OpenCASCADE");
+Geometry.OCCTargetUnit = "M";
+Merge "grid_fin.step";
 
-// 9-Cell Supersonic Titanium Grid Fin + Root Mounting Shaft
-x0 = 0.60;
-chord = 0.30;
+// Rigid-body orientation for AK-Vortex +X supersonic flow:
+// Crucible-FEA STEP frame: X=[0,0.28] span, Y=[-0.115,0.115] width, Z=[-0.025,0.025] waffle chord.
+// Two +90 deg rotations map (x, y, z) -> (z, x, y):
+//   X'=[-0.025,0.025] (chord into +X flow), Y'=[0,0.28] (span), Z'=[-0.115,0.115] (width).
+v[] = Volume{:};
+Rotate {{0, 1, 0}, {0, 0, 0}, Pi/2} { Volume{v[]}; }
+Rotate {{1, 0, 0}, {0, 0, 0}, Pi/2} { Volume{v[]}; }
+Translate {0.185, 0.085, 0.225} { Volume{v[]}; }
 
-// 4 horizontal ribs + 4 vertical ribs
-Box(1) = {x0, 0.220, 0.22, chord, 0.050, 0.56};
-Box(2) = {x0, 0.390, 0.22, chord, 0.050, 0.56};
-Box(3) = {x0, 0.560, 0.22, chord, 0.050, 0.56};
-Box(4) = {x0, 0.730, 0.22, chord, 0.050, 0.56};
-
-Box(5) = {x0, 0.22, 0.220, chord, 0.56, 0.050};
-Box(6) = {x0, 0.22, 0.390, chord, 0.56, 0.050};
-Box(7) = {x0, 0.22, 0.560, chord, 0.56, 0.050};
-Box(8) = {x0, 0.22, 0.730, chord, 0.56, 0.050};
-
-// Root mounting shaft
-Box(9) = {x0 + 0.05, 0.06, 0.44, chord - 0.08, 0.18, 0.12};
-
-BooleanUnion(20) = { Volume{1}; Delete; }{ Volume{2:9}; Delete; };
-
-Mesh.CharacteristicLengthMin = 0.010;
-Mesh.CharacteristicLengthMax = 0.022;
+Mesh.CharacteristicLengthMin = 0.003;
+Mesh.CharacteristicLengthMax = 0.008;
 Mesh.CharacteristicLengthFromCurvature = 12;

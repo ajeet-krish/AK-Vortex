@@ -1,4 +1,84 @@
 {
+  "3d_reentry_capsule_a0": {
+    "grid": "144x68x68",
+    "cd": 1.2106,
+    "cl": 0.0,
+    "max_speed": 3.1316,
+    "elapsed_ms": 5131,
+    "solid_cells": 14044,
+    "surface_faces": 5360,
+    "backend": "Compressible-FVM-3D (HLLC/MUSCL)"
+  },
+  "3d_reentry_capsule_a15": {
+    "grid": "144x68x68",
+    "cd": 1.1688,
+    "cl": -0.0808,
+    "max_speed": 3.2045,
+    "elapsed_ms": 5500,
+    "solid_cells": 13828,
+    "surface_faces": 5406,
+    "backend": "Compressible-FVM-3D (HLLC/MUSCL)"
+  },
+  "3d_dsi_sduct_baseline": {
+    "grid": "160x72x72",
+    "cd": 0.645,
+    "cl": -0.5509,
+    "max_speed": 1.8407,
+    "elapsed_ms": 6857,
+    "solid_cells": 18342,
+    "surface_faces": 15258,
+    "backend": "Compressible-FVM-3D (HLLC/MUSCL)"
+  },
+  "3d_dsi_sduct_vg": {
+    "grid": "160x72x72",
+    "cd": 0.6794,
+    "cl": -0.5658,
+    "max_speed": 1.8271,
+    "elapsed_ms": 6571,
+    "solid_cells": 18346,
+    "surface_faces": 15814,
+    "backend": "Compressible-FVM-3D (HLLC/MUSCL)"
+  },
+  "3d_venturi_diffuser_baseline": {
+    "grid": "224x88x88",
+    "cd": 0.7821,
+    "cl": 0.6925,
+    "max_speed": 0.0797,
+    "elapsed_ms": 12331,
+    "solid_cells": 85344,
+    "surface_faces": 18728,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_venturi_diffuser_straked": {
+    "grid": "224x88x88",
+    "cd": 1.0403,
+    "cl": -2.5571,
+    "max_speed": 0.0881,
+    "elapsed_ms": 12213,
+    "solid_cells": 62748,
+    "surface_faces": 18802,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_tesla_valve_forward": {
+    "grid": "224x88x64",
+    "cd": 31.5075,
+    "cl": 0.1214,
+    "max_speed": 0.2598,
+    "elapsed_ms": 5269,
+    "solid_cells": 752202,
+    "surface_faces": 42946,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_tesla_valve_reverse": {
+    "grid": "224x88x64",
+    "cd": 33.4252,
+    "cl": -0.3536,
+    "max_speed": 0.2526,
+    "elapsed_ms": 5259,
+    "solid_cells": 752202,
+    "surface_faces": 42946,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
   "3d_uav_wing_winglet": {
     "grid": "224x88x96",
     "cd": 0.7447,
@@ -50,13 +130,13 @@
     "backend": "GPU-LBM-3D (Metal)"
   },
   "3d_titanium_grid_fin_m25": {
-    "grid": "144x68x68",
-    "cd": 1.6707,
-    "cl": 0.138,
-    "max_speed": 3.0359,
-    "elapsed_ms": 4765,
-    "solid_cells": 14968,
-    "surface_faces": 10350,
+    "grid": "160x80x80",
+    "cd": 1.4564,
+    "cl": 0.0844,
+    "max_speed": 2.856,
+    "elapsed_ms": 8540,
+    "solid_cells": 7785,
+    "surface_faces": 16220,
     "backend": "Compressible-FVM-3D (HLLC/MUSCL)"
   },
   "bench_3d_sphere_stl_re100": {
@@ -78,5 +158,47 @@
     "solid_cells": 14458,
     "surface_faces": 4301,
     "backend": "GPU-LBM-3D (Metal)"
+  },
+  "reentry_analytics": {
+    "billig_delta_r": 0.205,
+    "measured_delta_r": {
+      "3d_reentry_capsule_a0": 0.379,
+      "3d_reentry_capsule_a15": 0.379
+    }
+  },
+  "reentry_fsi": {
+    "schema": "ak-vortex-crucible-fsi-v1",
+    "source_case": "3d_reentry_capsule_a15",
+    "mach": 3.0,
+    "aoa_deg": 15.0,
+    "p_inf_pa": 12000.0,
+    "q_inf_pa": 75600.0,
+    "n_surface_faces": 5406,
+    "peak_stagnation_gauge_pa": 121500.76,
+    "min_wake_gauge_pa": -10193.9,
+    "integrated_force_n": [
+      14026.76,
+      -969.8,
+      -0.0
+    ],
+    "cd": 1.1688,
+    "cl": -0.0808
+  },
+  "dsi_aip": {
+    "3d_dsi_sduct_baseline": {
+      "mean_mach": 1.2339,
+      "mach_std": 0.2928,
+      "p_spread": 1.5431
+    },
+    "3d_dsi_sduct_vg": {
+      "mean_mach": 1.2346,
+      "mach_std": 0.2981,
+      "p_spread": 1.5034
+    }
+  },
+  "tesla_analytics": {
+    "dp_forward": 0.043907,
+    "dp_reverse": 0.04614,
+    "diodicity": 1.0508
   }
 }

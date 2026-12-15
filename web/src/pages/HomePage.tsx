@@ -6,6 +6,42 @@ import { StaticFigure } from '../components/ReportPrimitives';
 const HARDWARE_CASES = [
   {
     chapter: '01',
+    path: '/reentry-capsule',
+    tag: 'Space / Compressible FVM + FSI',
+    title: 'Supersonic Blunt Re-entry Capsule (Ma=3.0)',
+    img: './assets/images/cases3d/reentry_capsule_schlieren.png',
+    desc: 'Spherical-segment heatshield + 4 RCS pods at AoA = 0 vs. 15 deg (144x68x68 HLLC/MUSCL) with Billig bow-shock comparison and CrucibleFEA FSI handoff.',
+    metrics: 'Cd = 1.1688 | Cl = -0.0808 | Peak +121.5 kPa FSI',
+  },
+  {
+    chapter: '02',
+    path: '/dsi-sduct',
+    tag: 'Aerospace / Propulsion',
+    title: 'Supersonic DSI & S-Duct Fighter Intake (Ma=1.6)',
+    img: './assets/images/cases3d/dsi_sduct_aip.png',
+    desc: '3D Diverterless Supersonic Inlet bump + curved S-duct diffuser comparing smooth baseline vs. 4 internal vortex generators on 160x72x72.',
+    metrics: 'AIP Ma = 1.235 | -2.6% pressure spread w/ VGs',
+  },
+  {
+    chapter: '03',
+    path: '/venturi-diffuser',
+    tag: 'Automotive / Motorsport',
+    title: 'Formula Underbody Venturi & Straked Diffuser',
+    img: './assets/images/cases3d/venturi_diffuser_comparison.png',
+    desc: 'Ground-effect Venturi tunnel + 15 deg straked rear diffuser vs. baseline flat floor on a 224x88x88 Metal GPU grid (1.73M cells).',
+    metrics: 'Cl = +0.6925 -> -2.5571 | -Cl/Cd = 2.458',
+  },
+  {
+    chapter: '04',
+    path: '/tesla-valve',
+    tag: 'Mechanical / Fluidics',
+    title: '3D Multi-Stage Tesla Valve Fluidic Diode',
+    img: './assets/images/cases3d/tesla_valve_comparison.png',
+    desc: '3-stage no-moving-parts fluidic diode simulated in forward vs. reverse flow on a 224x88x64 internal duct grid (752,202 matched solid cells).',
+    metrics: 'Di = 1.0508 | dP_rev = 0.04614 vs dP_fwd = 0.04391',
+  },
+  {
+    chapter: '05',
     path: '/uav-wing',
     tag: 'Aerospace / UAV',
     title: '3D Swept UAV Wing with Winglet',
@@ -14,7 +50,7 @@ const HARDWARE_CASES = [
     metrics: 'Cd = 0.7447 | Cl = +2.3978 | 11,646 ms',
   },
   {
-    chapter: '02',
+    chapter: '06',
     path: '/rear-wing-drs',
     tag: 'Automotive / Motorsport',
     title: 'Motorsport Rear Wing & DRS Flap',
@@ -23,7 +59,7 @@ const HARDWARE_CASES = [
     metrics: 'Cl = -2.5445 -> -1.8929 | -25.6% downforce',
   },
   {
-    chapter: '03',
+    chapter: '07',
     path: '/ducted-fan',
     tag: 'Turbomachinery / Propulsors',
     title: '3D Ducted Fan Shroud & Stators',
@@ -32,7 +68,7 @@ const HARDWARE_CASES = [
     metrics: 'Cd = 0.2813 | Cl = 0.0005 | 11,145 ms',
   },
   {
-    chapter: '04',
+    chapter: '08',
     path: '/finned-actuator',
     tag: 'Robotics / Cooling',
     title: '3D Finned Robotics Actuator Housing',
@@ -41,31 +77,31 @@ const HARDWARE_CASES = [
     metrics: 'Cd = 1.8313 | 13,058 faces | 10,483 ms',
   },
   {
-    chapter: '05',
+    chapter: '09',
     path: '/grid-fin',
     tag: 'High-Mach / Compressible FVM',
     title: 'Supersonic Titanium Grid Fin (Ma=2.5)',
     img: './assets/images/cases3d/3d_titanium_grid_fin_m25_velocity.png',
-    desc: '9-cell aerospace titanium lattice fin at Mach 2.5 solved with 3D HLLC + MUSCL + SSP-RK2 compressible Euler (144x68x68).',
-    metrics: 'Cd = 1.6707 | Cl = +0.1380 | 4,765 ms',
+    desc: 'Shared CrucibleFEA titanium lattice fin CAD at Mach 2.5 solved with 3D HLLC + MUSCL + SSP-RK2 compressible Euler (160x80x80).',
+    metrics: 'Cd = 1.4564 | Cl = +0.0844 | 8,540 ms',
   },
 ];
 
 const BENCHMARK_CHAPTERS = [
   {
-    chapter: '06',
+    chapter: '10',
     path: '/benchmarks-2d',
     title: '2D Incompressible Benchmarks',
     desc: 'Ghia cavity Re=100/400 centerline overlays, Von Karman cylinder wake, Armaly step, and ISO 5167 orifice plate.',
   },
   {
-    chapter: '07',
+    chapter: '11',
     path: '/benchmarks-3d',
     title: '3D Incompressible Benchmarks',
     desc: '3D cubic cavity, STL sphere drag, and 25 deg slant Ahmed body with interactive 3D mesh & streamline viewers.',
   },
   {
-    chapter: '08',
+    chapter: '12',
     path: '/benchmarks-compressible',
     title: '3D Compressible & V&V Scorecard',
     desc: 'Sod shock tube exact Riemann verification, Ma=2.0 bow shock, and the Master Accuracy Scorecard.',
@@ -97,7 +133,7 @@ export const HomePage: React.FC = () => {
             { label: 'Incompressible Core', value: 'D3Q19 + Bouzidi', sub: '~10s / 1.89M cells (Metal)' },
             { label: 'Compressible Core', value: '3D HLLC + MUSCL', sub: 'SSP-RK2 Euler (Ma 2.5)' },
             { label: 'Verified Unit Tests', value: '37 Passing', sub: '2D + 3D + Shock Tube' },
-            { label: '3D Hardware Studies', value: '5 Configurations', sub: 'Aero, Auto, Prop, Space' },
+            { label: '3D Hardware Studies', value: '9 Configurations', sub: 'Space, Aero, Auto, Mech' },
           ].map((stat) => (
             <div
               key={stat.label}
