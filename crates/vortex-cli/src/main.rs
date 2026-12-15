@@ -6,7 +6,7 @@ use std::process;
 use std::time::Instant;
 
 use serde::Serialize;
-use vortex_compressible::{CompressibleConfig3D, CompressibleSolver3D};
+use vortex_compressible::{CompressibleBc, CompressibleConfig3D, CompressibleSolver3D};
 use vortex_ir::{
     safe_case_token, CaseDocument, Dimension, FieldSnapshot, FieldSnapshot3D, SolverBackend,
     SolverTelemetry, SurfaceField3D,
@@ -22,6 +22,9 @@ enum Command {
     Validate,
     Vv3D {
         prefer_gpu: bool,
+        out_dir: PathBuf,
+    },
+    SodTube {
         out_dir: PathBuf,
     },
     InitCase {
@@ -64,6 +67,7 @@ USAGE:
   vortex init-case <preset> <out.json>
   vortex validate
   vortex vv-3d [--cpu | --gpu] [--out <dir>]
+  vortex sod-tube [--out <dir>]
   vortex --help
 
 PRESETS (for init-case):
@@ -115,6 +119,21 @@ where
                 prefer_gpu,
                 out_dir,
             })
+        }
+        "sod-tube" => {
+            let mut out_dir = PathBuf::from("output/bench_sod_tube");
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--out" => {
+                        let dir = iter
+                            .next()
+                            .ok_or_else(|| "--out requires a directory path".to_string())?;
+                        out_dir = PathBuf::from(dir);
+                    }
+                    other => return Err(format!("unknown flag for sod-tube: {other}")),
+                }
+            }
+            Ok(Command::SodTube { out_dir })
         }
         "init-case" => {
             let preset = iter
@@ -801,6 +820,83 @@ fn cmd_vv_3d(prefer_gpu: bool, out_dir: &Path) -> Result<(), String> {
     }
 }
 
+#[derive(Debug, Serialize)]
+struct SodProfile {
+    nx: u32,
+    time: f64,
+    steps: u64,
+    x: Vec<f32>,
+    rho: Vec<f32>,
+    u: Vec<f32>,
+    p: Vec<f32>,
+}
+
+fn cmd_sod_tube(out_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create {}: {e}", out_dir.display()))?;
+    let nx = 128u32;
+    let ny = 4u32;
+    let nz = 4u32;
+    let cfg = CompressibleConfig3D {
+        nx,
+        ny,
+        nz,
+        lx: 1.0,
+        ly: 0.1,
+        lz: 0.1,
+        mach: 1.0,
+        gamma: 1.4,
+        cfl: 0.4,
+        bc: CompressibleBc::ShockTube,
+        solid_mask: vec![0; (nx * ny * nz) as usize],
+        ref_area_phys: 0.01,
+    };
+    let mut solver = CompressibleSolver3D::new(cfg);
+    solver.init_sod_shock_tube();
+    while solver.time < 0.20 && !solver.diverged {
+        let dt = solver.compute_dt().min((0.20 - solver.time) as f32 + 1e-6);
+        solver.step_dt(dt);
+    }
+    if solver.diverged {
+        return Err("sod shock tube diverged".to_string());
+    }
+    let snap = solver.snapshot_3d();
+    let y_mid = (ny / 2) as usize;
+    let z_mid = (nz / 2) as usize;
+    let mut x_vec = Vec::with_capacity(nx as usize);
+    let mut rho_vec = Vec::with_capacity(nx as usize);
+    let mut u_vec = Vec::with_capacity(nx as usize);
+    let mut p_vec = Vec::with_capacity(nx as usize);
+    for xi in 0..nx as usize {
+        let idx = (z_mid * ny as usize + y_mid) * nx as usize + xi;
+        x_vec.push((xi as f32 + 0.5) / nx as f32);
+        rho_vec.push(snap.rho[idx]);
+        u_vec.push(snap.u[idx]);
+        p_vec.push(snap.pressure[idx]);
+    }
+    let profile = SodProfile {
+        nx,
+        time: solver.time,
+        steps: solver.step,
+        x: x_vec,
+        rho: rho_vec,
+        u: u_vec,
+        p: p_vec,
+    };
+    let json = serde_json::to_string_pretty(&profile)
+        .map_err(|e| format!("failed to serialize sod_profile.json: {e}"))?;
+    fs::write(out_dir.join("sod_profile.json"), format!("{json}\n"))
+        .map_err(|e| format!("failed to write sod_profile.json: {e}"))?;
+    println!(
+        "Completed Sod shock tube (nx={}, steps={}, t={:.4}) -> {}",
+        nx,
+        solver.step,
+        solver.time,
+        out_dir.display()
+    );
+    Ok(())
+}
+
 fn main() {
     let cmd = match parse_args(env::args()) {
         Ok(c) => c,
@@ -821,6 +917,7 @@ fn main() {
             prefer_gpu,
             out_dir,
         } => cmd_vv_3d(prefer_gpu, &out_dir),
+        Command::SodTube { out_dir } => cmd_sod_tube(&out_dir),
         Command::InitCase { preset, out_path } => cmd_init_case(&preset, &out_path),
         Command::Run {
             case_path,

@@ -1,0 +1,16 @@
+{
+  "id": "bench_3d_cavity_re100",
+  "name": "3D Cubic Cavity (Re=100)",
+  "dimension": "D3",
+  "backend": "GpuLbm",
+  "grid": { "nx": 48, "ny": 48, "nz": 48, "lx": 1.0, "ly": 1.0, "lz": 1.0 },
+  "fluid": { "reynolds": 100.0, "mach": 0.05, "gamma": 1.4, "t_ref": 300.0, "u_inflow": 0.08 },
+  "geometry": [],
+  "boundaries": [
+    { "id": "bc-lid", "name": "Moving Lid", "target_patch": "top", "kind": { "MovingWall": { "velocity": [0.08, 0.0, 0.0] } } },
+    { "id": "bc-walls", "name": "Cavity Walls", "target_patch": "walls", "kind": { "NoSlipWall": null } }
+  ],
+  "wall_treatment": "NoSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": null
+}

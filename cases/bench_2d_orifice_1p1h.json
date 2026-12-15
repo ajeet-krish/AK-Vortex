@@ -1,0 +1,88 @@
+{
+  "id": "case-orifice-1p1h",
+  "name": "Orifice Plate 1p1h Re=100",
+  "dimension": "D2",
+  "backend": "GpuLbm",
+  "grid": {
+    "nx": 256,
+    "ny": 96,
+    "nz": 1,
+    "lx": 3.0,
+    "ly": 1.0,
+    "lz": 0.0
+  },
+  "fluid": {
+    "reynolds": 100.0,
+    "mach": 0.05,
+    "gamma": 1.4,
+    "t_ref": 300.0,
+    "u_inflow": 0.025
+  },
+  "geometry": [
+    {
+      "id": "geo-orifice-upper",
+      "name": "Upper Plate",
+      "visible": true,
+      "kind": {
+        "Rectangle": {
+          "origin": {
+            "x": 1.0,
+            "y": 0.5625
+          },
+          "width": 0.046875,
+          "height": 0.4375
+        }
+      }
+    },
+    {
+      "id": "geo-orifice-lower",
+      "name": "Lower Plate",
+      "visible": true,
+      "kind": {
+        "Rectangle": {
+          "origin": {
+            "x": 1.0,
+            "y": 0.0
+          },
+          "width": 0.046875,
+          "height": 0.4375
+        }
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "bc-inlet",
+      "name": "West Inlet",
+      "target_patch": "west",
+      "kind": {
+        "VelocityInlet": {
+          "velocity": [
+            0.025,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "bc-outlet",
+      "name": "East Outlet",
+      "target_patch": "east",
+      "kind": {
+        "PressureOutlet": {
+          "p_gauge": 0.0
+        }
+      }
+    },
+    {
+      "id": "bc-walls",
+      "name": "Top/Bottom Slip",
+      "target_patch": "north_south",
+      "kind": "SlipWall"
+    }
+  ],
+  "wall_treatment": "NoSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": 1.0
+}

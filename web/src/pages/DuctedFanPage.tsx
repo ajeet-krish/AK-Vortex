@@ -1,86 +1,87 @@
 import React from 'react';
-import { CfdViewer3D } from '../components/CfdViewer3D';
-import { FigurePlate } from '../components/FigurePlate';
+import { CfdViewport } from '../components/CfdViewport';
+import {
+  BooktabsTable,
+  MarginNote,
+  MonographChapter,
+  ReportSection,
+  StaticFigure,
+  StudyMetadataStrip,
+  WideBand,
+} from '../components/ReportPrimitives';
 
 export const DuctedFanPage: React.FC = () => {
   return (
-    <article className="space-y-8">
-      <header className="border-b border-[var(--rule-strong)] pb-6">
-        <div className="font-mono text-xs uppercase tracking-widest text-[var(--accent-blueprint)] mb-2">
-          Chapter 03 | Turbomachinery &amp; Propulsors
-        </div>
-        <h1 className="font-serif-body text-3xl font-semibold text-[var(--ink-primary)]">
-          3D Ducted Fan Shroud with Hub &amp; Stator Struts
-        </h1>
-        <div className="prose-monograph mt-4 max-w-[74ch]">
-          <p>
-            An axisymmetric bellmouth inlet shroud paired with a central nosecone hub and four radial stator struts
-            (<code>cad/ducted_fan_shroud.stl</code>), solved on a 120x48x48 grid at Re = 1,000 to inspect internal
-            throat acceleration, hub wake recovery, and surface pressure distribution.
-          </p>
-        </div>
-      </header>
+    <MonographChapter
+      chapterLabel="Chapter 03 | Turbomachinery & Propulsors"
+      title="3D Ducted Fan Shroud with Hub & Stator Struts"
+      lead="How does an axisymmetric bellmouth inlet shroud accelerate internal flow around a central nosecone hub and four radial stator struts? This 160x64x64 Metal GPU study quantifies throat acceleration, lip stagnation, and downstream wake recovery."
+    >
+      <StudyMetadataStrip
+        cadFile="cad/ducted_fan_shroud.stl"
+        caseFile="cases/3d_ducted_fan_shroud.json"
+        meshSummary="160 x 64 x 64 (655,360 cells)"
+        solverSummary="GPU-LBM-3D (Metal, 4,526 ms)"
+      />
 
-      <section>
-        <h2 className="font-serif-body text-xl font-semibold text-[var(--ink-primary)] mb-2">
-          Interactive 3D Surface Pressure (<span className="font-mono">Cp</span>) Viewer
-        </h2>
-        <CfdViewer3D
-          url="./assets/data/cases3d/3d_ducted_fan_shroud_web.json"
-          title="3D Ducted Fan Shroud"
+      <ReportSection number="3.1" title="Internal Throat Acceleration & Symmetry">
+        <MarginNote label="Symmetry Check">
+          Axisymmetric shroud + 4 orthogonal struts yields Cl = 0.0000 exactly.
+        </MarginNote>
+        <p>
+          Ducted propulsors rely on a smooth bellmouth lip to prevent inlet flow separation while contracting the
+          streamtube into the rotor throat. The four radial stator struts structurally support the central hub and
+          introduce localized trailing wakes visible in the downstream velocity profiles.
+        </p>
+      </ReportSection>
+
+      <WideBand>
+        <CfdViewport
+          url="./assets/data/cases3d/3d_ducted_fan_shroud_mesh.json"
+          figureNumber="Figure 3.1"
+          caption="Interactive 3D ParaView-style view of the ducted fan shroud, central nosecone hub, and radial stator struts with mid-plane flow slice and 3D streamlines."
+          defaultField="cp"
+          defaultColormap="RdBu_r"
         />
-      </section>
+      </WideBand>
 
-      <section>
-        <h2 className="font-serif-body text-xl font-semibold text-[var(--ink-primary)] mb-2">
-          Mid-Plane Contours &amp; Wake Profile
-        </h2>
-        <FigurePlate
-          src="./assets/images/cases3d/3d_ducted_fan_shroud_analysis.png"
-          alt="Ducted Fan Shroud flow analysis"
-          figureNumber="FIG 3.1"
-          caption="Internal flow acceleration through the bellmouth throat (|V|/U_inf up to 1.53) and symmetric hub wake recovery downstream."
-        />
-      </section>
+      <StaticFigure
+        src="./assets/images/cases3d/3d_ducted_fan_shroud_velocity.png"
+        alt="Ducted Fan Shroud velocity and streamlines"
+        figureNumber="Figure 3.2"
+        caption="Mid-plane normalized velocity |V|/U_inf (turbo) showing internal throat acceleration (up to 1.54x freestream) and hub wake."
+      />
 
-      <section>
-        <h2 className="font-serif-body text-xl font-semibold text-[var(--ink-primary)] mb-3">
-          Measured Solver Telemetry
-        </h2>
-        <div className="overflow-x-auto rounded-[2px] border border-[var(--rule-hairline)] bg-[var(--bg-plate)]">
-          <table className="w-full text-sm border-collapse">
-            <thead>
-              <tr className="border-b border-[var(--rule-strong)] bg-[var(--bg-tint)] font-mono text-xs uppercase text-[var(--ink-muted)]">
-                <th className="py-2.5 px-4 text-left">Parameter / Metric</th>
-                <th className="py-2.5 px-4 text-right">Measured Value</th>
-                <th className="py-2.5 px-4 text-left">Engineering Interpretation</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--rule-hairline)]">
-              <tr>
-                <td className="py-2.5 px-4">Grid Resolution / Backend</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">120 x 48 x 48 (Metal GPU)</td>
-                <td className="py-2.5 px-4 text-[var(--ink-secondary)]">276,480 total cells solved in 1,549 ms (1,000 steps)</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 px-4">Voxelized Solid / Surface Faces</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">6,664 cells / 6,800 faces</td>
-                <td className="py-2.5 px-4 text-[var(--ink-secondary)]">Shroud + nosecone hub + 4 radial stator struts</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 px-4">Drag / Lift Coefficient (Cd / Cl)</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">1.0133 / 0.0000</td>
-                <td className="py-2.5 px-4 text-[var(--ink-secondary)]">Exact zero net lift confirms axisymmetric geometry and solver symmetry</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 px-4">Peak Velocity / Surface Cp</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">0.0916 / [-2.120, +1.055]</td>
-                <td className="py-2.5 px-4 text-[var(--ink-secondary)]">Strong throat suction (-2.120) and bellmouth lip stagnation (+1.055)</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </article>
+      <StaticFigure
+        src="./assets/images/cases3d/3d_ducted_fan_shroud_cp.png"
+        alt="Ducted Fan Shroud Cp contour"
+        figureNumber="Figure 3.3"
+        caption="Mid-plane pressure coefficient Cp (RdBu_r) highlighting bellmouth lip stagnation and internal throat suction."
+      />
+
+      <StaticFigure
+        src="./assets/images/cases3d/3d_ducted_fan_shroud_curve.png"
+        alt="Ducted Fan Shroud wake profiles"
+        figureNumber="Figure 3.4"
+        caption="Downstream wake velocity profiles u(y)/U_inf at x/L = 0.55, 0.70, and 0.85 showing axisymmetric hub deficit recovery."
+      />
+
+      <BooktabsTable
+        tableNumber="Table 3.1"
+        caption="Measured 3D aerodynamic telemetry for the ducted fan shroud (160x64x64, 1,200 steps)."
+        columns={[
+          { key: 'metric', header: 'Measurement' },
+          { key: 'value', header: 'Measured Value', align: 'right', mono: true },
+          { key: 'notes', header: 'Engineering Interpretation' },
+        ]}
+        rows={[
+          { metric: 'Domain Grid / Backend', value: '160x64x64 (Metal GPU)', notes: '655,360 cells solved in 4,526 ms' },
+          { metric: 'Voxelized Solid / Surface Faces', value: '15,676 / 11,944', notes: 'Bellmouth shroud + hub + 4 radial stator struts' },
+          { metric: 'Drag Coefficient (Cd)', value: '0.7469', notes: 'Combined shroud, hub, and strut form drag' },
+          { metric: 'Lift Coefficient (Cl)', value: '0.0000', notes: 'Exact zero net lift confirms axisymmetric symmetry' },
+          { metric: 'Max Flow Speed', value: '0.0923 (1.54x U_inf)', notes: 'Venturi acceleration inside the shroud throat' },
+        ]}
+      />
+    </MonographChapter>
   );
 };

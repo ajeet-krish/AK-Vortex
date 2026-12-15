@@ -1,0 +1,23 @@
+{
+  "id": "bench_3d_sphere_m20",
+  "name": "3D Supersonic Sphere Bow Shock (Ma=2.0)",
+  "dimension": "D3",
+  "backend": "CompressibleFvm",
+  "grid": { "nx": 80, "ny": 40, "nz": 40, "lx": 2.0, "ly": 1.0, "lz": 1.0 },
+  "fluid": { "reynolds": 1000000.0, "mach": 2.0, "gamma": 1.4, "t_ref": 288.15, "u_inflow": 2.0 },
+  "geometry": [
+    {
+      "id": "geo-sphere-m20",
+      "name": "Sphere Ma=2.0",
+      "visible": true,
+      "kind": { "Sphere": { "center": { "x": 0.6, "y": 0.5, "z": 0.5 }, "radius": 0.14 } }
+    }
+  ],
+  "boundaries": [
+    { "id": "bc-inlet", "name": "Supersonic Inlet", "target_patch": "west", "kind": { "VelocityInlet": { "velocity": [2.0, 0.0, 0.0] } } },
+    { "id": "bc-outlet", "name": "Supersonic Outlet", "target_patch": "east", "kind": { "PressureOutlet": { "p_gauge": 0.0 } } }
+  ],
+  "wall_treatment": "FreeSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": null
+}

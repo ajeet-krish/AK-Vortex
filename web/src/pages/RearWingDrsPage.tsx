@@ -1,96 +1,90 @@
 import React from 'react';
-import { CfdViewer3D } from '../components/CfdViewer3D';
-import { FigurePlate } from '../components/FigurePlate';
+import { CfdViewport } from '../components/CfdViewport';
+import {
+  BooktabsTable,
+  MarginNote,
+  MonographChapter,
+  ReportSection,
+  StaticFigure,
+  StudyMetadataStrip,
+  WideBand,
+} from '../components/ReportPrimitives';
 
 export const RearWingDrsPage: React.FC = () => {
   return (
-    <article className="space-y-8">
-      <header className="border-b border-[var(--rule-strong)] pb-6">
-        <div className="font-mono text-xs uppercase tracking-widest text-[var(--accent-blueprint)] mb-2">
-          Chapter 02 | Automotive &amp; Motorsport Aerodynamics
-        </div>
-        <h1 className="font-serif-body text-3xl font-semibold text-[var(--ink-primary)]">
-          3D Motorsport Rear Wing with Endplates &amp; DRS Flap
-        </h1>
-        <div className="prose-monograph mt-4 max-w-[74ch]">
-          <p>
-            A dual-element inverted cambered rear wing assembly with full-chord endplates, evaluated in both{' '}
-            <strong>DRS Closed</strong> (28 deg high-downforce flap) and <strong>DRS Open</strong> (4 deg low-drag flap)
-            configurations on a 120x48x48 grid at Re = 1,000. Use the dataset toggle in the 3D viewer below to inspect
-            how flattening the upper flap collapses the suction peak.
-          </p>
-        </div>
-      </header>
+    <MonographChapter
+      chapterLabel="Chapter 02 | Automotive & Motorsport Aerodynamics"
+      title="3D Motorsport Rear Wing with Endplates & DRS Flap"
+      lead="How much downforce does a Drag Reduction System (DRS) shed when the upper flap opens on a straightaway? This 3D study compares a dual-element inverted cambered rear wing in DRS Closed (28 deg flap) and DRS Open (4 deg flap) configurations on a 160x64x64 grid."
+    >
+      <StudyMetadataStrip
+        cadFile="cad/rear_wing_drs_closed.stl / _open.stl"
+        caseFile="cases/3d_rear_wing_drs_*.json"
+        meshSummary="160 x 64 x 64 (655,360 cells)"
+        solverSummary="GPU-LBM-3D (Metal, 4,514 ms)"
+      />
 
-      <section>
-        <h2 className="font-serif-body text-xl font-semibold text-[var(--ink-primary)] mb-2">
-          Interactive 3D Surface Pressure (<span className="font-mono">Cp</span>) Viewer
-        </h2>
-        <CfdViewer3D
-          url="./assets/data/cases3d/3d_rear_wing_drs_closed_web.json"
+      <ReportSection number="2.1" title="Dual-Element Wing & Slot-Gap Physics">
+        <MarginNote label="DRS Delta">
+          Opening the flap from 28 deg to 4 deg reduces downforce (-Cl) by 21.0% (from 2.3593 to 1.8645).
+        </MarginNote>
+        <p>
+          Motorsport rear wings use a high-camber mainplane paired with a slotted upper flap and full-chord endplates to
+          energize the suction-side boundary layer and prevent tip leakage. When the DRS actuator flattens the upper
+          flap, the slot-gap jet weakens and the suction peak collapses.
+        </p>
+      </ReportSection>
+
+      <WideBand>
+        <CfdViewport
+          url="./assets/data/cases3d/3d_rear_wing_drs_closed_mesh.json"
           options={[
-            { label: 'DRS Closed (28 deg)', url: './assets/data/cases3d/3d_rear_wing_drs_closed_web.json' },
-            { label: 'DRS Open (4 deg)', url: './assets/data/cases3d/3d_rear_wing_drs_open_web.json' },
+            { label: 'DRS Closed (28 deg)', url: './assets/data/cases3d/3d_rear_wing_drs_closed_mesh.json' },
+            { label: 'DRS Open (4 deg)', url: './assets/data/cases3d/3d_rear_wing_drs_open_mesh.json' },
           ]}
-          title="Motorsport Rear Wing"
+          figureNumber="Figure 2.1"
+          caption="Interactive 3D ParaView-style view of the motorsport rear wing assembly. Toggle between DRS Closed (28 deg) and DRS Open (4 deg) to compare surface Cp and 3D wake streamlines."
+          defaultField="cp"
+          defaultColormap="RdBu_r"
         />
-      </section>
+      </WideBand>
 
-      <section>
-        <h2 className="font-serif-body text-xl font-semibold text-[var(--ink-primary)] mb-2">
-          DRS Closed vs. DRS Open Comparison
-        </h2>
-        <FigurePlate
-          src="./assets/images/cases3d/rear_wing_drs_comparison.png"
-          alt="DRS Closed vs Open comparison"
-          figureNumber="FIG 2.1"
-          caption="Opening the DRS flap reduces total downforce (-Cl) by 65.7% (from 0.7384 down to 0.2531)."
-        />
-        <FigurePlate
-          src="./assets/images/cases3d/3d_rear_wing_drs_closed_analysis.png"
-          alt="Rear Wing DRS Closed flow analysis"
-          figureNumber="FIG 2.2"
-          caption="DRS Closed (28 deg): strong suction peak under the mainplane and flap slot gap, generating high downforce."
-        />
-      </section>
+      <StaticFigure
+        src="./assets/images/cases3d/rear_wing_drs_comparison.png"
+        alt="DRS Closed vs Open comparison"
+        figureNumber="Figure 2.2"
+        caption="Quantitative force coefficient and efficiency comparison between DRS Closed (28 deg) and DRS Open (4 deg)."
+      />
 
-      <section>
-        <h2 className="font-serif-body text-xl font-semibold text-[var(--ink-primary)] mb-3">
-          Measured Aerodynamic Comparison
-        </h2>
-        <div className="overflow-x-auto rounded-[2px] border border-[var(--rule-hairline)] bg-[var(--bg-plate)]">
-          <table className="w-full text-sm border-collapse">
-            <thead>
-              <tr className="border-b border-[var(--rule-strong)] bg-[var(--bg-tint)] font-mono text-xs uppercase text-[var(--ink-muted)]">
-                <th className="py-2.5 px-4 text-left">Configuration</th>
-                <th className="py-2.5 px-4 text-right">Grid / Time (Metal)</th>
-                <th className="py-2.5 px-4 text-right">Surface Faces</th>
-                <th className="py-2.5 px-4 text-right">Downforce (-Cl)</th>
-                <th className="py-2.5 px-4 text-right">Drag (Cd)</th>
-                <th className="py-2.5 px-4 text-right">Surface Cp Range</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--rule-hairline)]">
-              <tr>
-                <td className="py-2.5 px-4 font-medium">DRS Closed (28 deg flap)</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">120x48x48 | 1,542 ms</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">4,104</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">0.7384</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">1.0769</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">[-1.524, +1.241]</td>
-              </tr>
-              <tr>
-                <td className="py-2.5 px-4 font-medium">DRS Open (4 deg flap)</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">120x48x48 | 1,553 ms</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">4,004</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">0.2531</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">1.1909</td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums">[-1.544, +1.229]</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </article>
+      <StaticFigure
+        src="./assets/images/cases3d/3d_rear_wing_drs_closed_velocity.png"
+        alt="Rear Wing DRS Closed velocity and streamlines"
+        figureNumber="Figure 2.3"
+        caption="Mid-span normalized velocity |V|/U_inf (turbo) for DRS Closed, showing slot-gap jet acceleration and downwash wake."
+      />
+
+      <StaticFigure
+        src="./assets/images/cases3d/3d_rear_wing_drs_closed_cp.png"
+        alt="Rear Wing DRS Closed Cp contour"
+        figureNumber="Figure 2.4"
+        caption="Mid-span pressure coefficient Cp (RdBu_r) highlighting the low-pressure suction zone beneath the inverted mainplane."
+      />
+
+      <BooktabsTable
+        tableNumber="Table 2.1"
+        caption="Measured aerodynamic comparison between DRS Closed and DRS Open on 160x64x64 Metal GPU (1,200 steps)."
+        columns={[
+          { key: 'config', header: 'Configuration' },
+          { key: 'time', header: 'Grid / Time', align: 'right', mono: true },
+          { key: 'faces', header: 'Surface Faces', align: 'right', mono: true },
+          { key: 'df', header: 'Downforce (-Cl)', align: 'right', mono: true },
+          { key: 'cd', header: 'Drag (Cd)', align: 'right', mono: true },
+        ]}
+        rows={[
+          { config: 'DRS Closed (28 deg flap)', time: '160x64x64 | 4,514 ms', faces: '7,948', df: '2.3593', cd: '1.1596' },
+          { config: 'DRS Open (4 deg flap)', time: '160x64x64 | 4,527 ms', faces: '7,736', df: '1.8645', cd: '1.2597' },
+        ]}
+      />
+    </MonographChapter>
   );
 };

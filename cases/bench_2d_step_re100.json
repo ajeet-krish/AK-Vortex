@@ -1,0 +1,73 @@
+{
+  "id": "case-step-re100",
+  "name": "Backward-Facing Step Re=100",
+  "dimension": "D2",
+  "backend": "GpuLbm",
+  "grid": {
+    "nx": 512,
+    "ny": 96,
+    "nz": 1,
+    "lx": 8.0,
+    "ly": 1.0,
+    "lz": 0.0
+  },
+  "fluid": {
+    "reynolds": 100.0,
+    "mach": 0.05,
+    "gamma": 1.4,
+    "t_ref": 300.0,
+    "u_inflow": 0.1
+  },
+  "geometry": [
+    {
+      "id": "geo-step-1",
+      "name": "Upstream Raised Floor",
+      "visible": true,
+      "kind": {
+        "Rectangle": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "width": 2.0,
+          "height": 0.5
+        }
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "bc-inlet",
+      "name": "West Inlet",
+      "target_patch": "west",
+      "kind": {
+        "VelocityInlet": {
+          "velocity": [
+            0.1,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "bc-outlet",
+      "name": "East Outlet",
+      "target_patch": "east",
+      "kind": {
+        "PressureOutlet": {
+          "p_gauge": 0.0
+        }
+      }
+    },
+    {
+      "id": "bc-walls",
+      "name": "Top/Bottom Slip",
+      "target_patch": "north_south",
+      "kind": "SlipWall"
+    }
+  ],
+  "wall_treatment": "NoSlip",
+  "inlet_profile": "Parabolic",
+  "ref_length": 1.0
+}

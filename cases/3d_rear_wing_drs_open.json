@@ -3,7 +3,7 @@
   "name": "3D Motorsport Rear Wing (DRS Open)",
   "dimension": "D3",
   "backend": "GpuLbm",
-  "grid": { "nx": 120, "ny": 48, "nz": 48, "lx": 2.5, "ly": 1.0, "lz": 1.0 },
+  "grid": { "nx": 160, "ny": 64, "nz": 64, "lx": 2.5, "ly": 1.0, "lz": 1.0 },
   "fluid": { "reynolds": 1000.0, "mach": 0.05, "gamma": 1.4, "t_ref": 300.0, "u_inflow": 0.06 },
   "geometry": [
     {

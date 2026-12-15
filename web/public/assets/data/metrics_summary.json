@@ -1,0 +1,82 @@
+{
+  "3d_uav_wing_winglet": {
+    "grid": "160x64x72",
+    "cd": 0.7231,
+    "cl": 1.4601,
+    "max_speed": 0.0722,
+    "elapsed_ms": 5146,
+    "solid_cells": 1474,
+    "surface_faces": 1948,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_rear_wing_drs_closed": {
+    "grid": "160x64x64",
+    "cd": 1.1596,
+    "cl": -2.3593,
+    "max_speed": 0.0902,
+    "elapsed_ms": 4514,
+    "solid_cells": 8080,
+    "surface_faces": 7948,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_rear_wing_drs_open": {
+    "grid": "160x64x64",
+    "cd": 1.2597,
+    "cl": -1.8645,
+    "max_speed": 0.0855,
+    "elapsed_ms": 4527,
+    "solid_cells": 8144,
+    "surface_faces": 7736,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_ducted_fan_shroud": {
+    "grid": "160x64x64",
+    "cd": 0.7469,
+    "cl": -0.0,
+    "max_speed": 0.0923,
+    "elapsed_ms": 4526,
+    "solid_cells": 15676,
+    "surface_faces": 11944,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_finned_actuator": {
+    "grid": "160x64x64",
+    "cd": 1.8321,
+    "cl": -0.0,
+    "max_speed": 0.102,
+    "elapsed_ms": 4535,
+    "solid_cells": 13112,
+    "surface_faces": 8680,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "3d_titanium_grid_fin_m25": {
+    "grid": "112x56x56",
+    "cd": 1.5473,
+    "cl": 0.1391,
+    "max_speed": 2.9799,
+    "elapsed_ms": 2897,
+    "solid_cells": 7248,
+    "surface_faces": 7884,
+    "backend": "Compressible-FVM-3D (HLLC/MUSCL)"
+  },
+  "bench_3d_sphere_stl_re100": {
+    "grid": "128x48x48",
+    "cd": 0.6025,
+    "cl": 0.0,
+    "max_speed": 0.0693,
+    "elapsed_ms": 1785,
+    "solid_cells": 1216,
+    "surface_faces": 836,
+    "backend": "GPU-LBM-3D (Metal)"
+  },
+  "bench_3d_ahmed_25deg": {
+    "grid": "144x56x56",
+    "cd": 1.2921,
+    "cl": 0.8201,
+    "max_speed": 0.0825,
+    "elapsed_ms": 2632,
+    "solid_cells": 4956,
+    "surface_faces": 2024,
+    "backend": "GPU-LBM-3D (Metal)"
+  }
+}
