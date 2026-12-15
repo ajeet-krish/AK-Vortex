@@ -3,6 +3,18 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const ReentryCapsulePage = lazy(() =>
+  import('./pages/ReentryCapsulePage').then((m) => ({ default: m.ReentryCapsulePage }))
+);
+const DsiSDuctPage = lazy(() =>
+  import('./pages/DsiSDuctPage').then((m) => ({ default: m.DsiSDuctPage }))
+);
+const VenturiDiffuserPage = lazy(() =>
+  import('./pages/VenturiDiffuserPage').then((m) => ({ default: m.VenturiDiffuserPage }))
+);
+const TeslaValvePage = lazy(() =>
+  import('./pages/TeslaValvePage').then((m) => ({ default: m.TeslaValvePage }))
+);
 const UavWingPage = lazy(() => import('./pages/UavWingPage').then((m) => ({ default: m.UavWingPage })));
 const RearWingDrsPage = lazy(() =>
   import('./pages/RearWingDrsPage').then((m) => ({ default: m.RearWingDrsPage }))
@@ -39,6 +51,10 @@ export const App: React.FC = () => {
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<HomePage />} />
+            <Route path="/reentry-capsule" element={<ReentryCapsulePage />} />
+            <Route path="/dsi-sduct" element={<DsiSDuctPage />} />
+            <Route path="/venturi-diffuser" element={<VenturiDiffuserPage />} />
+            <Route path="/tesla-valve" element={<TeslaValvePage />} />
             <Route path="/uav-wing" element={<UavWingPage />} />
             <Route path="/rear-wing-drs" element={<RearWingDrsPage />} />
             <Route path="/ducted-fan" element={<DuctedFanPage />} />

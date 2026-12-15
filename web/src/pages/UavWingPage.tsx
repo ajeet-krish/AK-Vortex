@@ -15,7 +15,7 @@ import { MathFormula } from '../components/MathFormula';
 export const UavWingPage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 01 | Aerospace & UAV Aerodynamics"
+      chapterLabel="Chapter 05 | Aerospace & UAV Aerodynamics"
       title="3D Swept UAV Wing with Blended Winglet"
       lead="How much lift and induced drag does a swept, tapered composite UAV wing generate at 6 degrees angle of attack? This 3D Metal GPU simulation resolves boundary-layer acceleration, pressure suction, and wake roll-up around a lofted NACA 2412 wing with an upturned winglet."
     >

@@ -13,7 +13,7 @@ import {
 export const FinnedActuatorPage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 04 | Robotics & Thermal Cooling"
+      chapterLabel="Chapter 08 | Robotics & Thermal Cooling"
       title="3D Finned Robotics Actuator Housing in Crossflow"
       lead="How does forced cooling air flow around a finned humanoid or quadruped robot joint housing? This 160x64x64 Metal GPU study characterizes fin-tip jet acceleration, inter-fin recirculation, and bluff-body pressure drag at Re = 800."
     >

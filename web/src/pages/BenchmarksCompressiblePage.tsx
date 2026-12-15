@@ -11,7 +11,7 @@ import {
 export const BenchmarksCompressiblePage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 08 | Tier 3 Verification & Scorecard"
+      chapterLabel="Chapter 12 | Tier 3 Verification & Scorecard"
       title="3D Compressible Benchmarks & Master Scorecard"
       lead="To validate shock-capturing accuracy in vortex-compressible before simulating the Mach 2.5 Titanium Grid Fin, we test the HLLC + MUSCL + SSP-RK2 solver against the exact 1D Sod shock tube Riemann solution and a 3D Mach 2.0 sphere bow shock."
     >

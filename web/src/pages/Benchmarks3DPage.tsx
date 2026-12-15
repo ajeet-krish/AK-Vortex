@@ -13,7 +13,7 @@ import {
 export const Benchmarks3DPage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 07 | Tier 2 Verification"
+      chapterLabel="Chapter 11 | Tier 2 Verification"
       title="3D Incompressible Benchmarks"
       lead="To verify the D3Q19 Metal GPU solver and watertight STL voxelizer before running custom hardware studies, we benchmark three canonical 3D flows: the 3D cubic lid-driven cavity, flow past an STL sphere at Re = 100, and the 25-degree slant Ahmed automotive body."
     >

@@ -1,0 +1,23 @@
+{
+  "id": "3d_tesla_valve_reverse",
+  "name": "3D Multi-Stage Tesla Valve Fluidic Diode (Reverse Flow)",
+  "dimension": "D3",
+  "backend": "GpuLbm",
+  "grid": { "nx": 224, "ny": 88, "nz": 64, "lx": 2.4, "ly": 1.0, "lz": 1.0 },
+  "fluid": { "reynolds": 400.0, "mach": 0.04, "gamma": 1.4, "t_ref": 300.0, "u_inflow": 0.05 },
+  "geometry": [
+    {
+      "id": "geo-tesla-reverse",
+      "name": "Tesla Valve Reverse",
+      "visible": true,
+      "kind": { "MeshFile": { "path": "cad/tesla_valve_reverse.stl", "format": "Stl" } }
+    }
+  ],
+  "boundaries": [
+    { "id": "bc-inlet", "name": "West Inlet", "target_patch": "west", "kind": { "VelocityInlet": { "velocity": [0.05, 0.0, 0.0] } } },
+    { "id": "bc-outlet", "name": "East Outlet", "target_patch": "east", "kind": { "PressureOutlet": { "p_gauge": 0.0 } } }
+  ],
+  "wall_treatment": "NoSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": null
+}

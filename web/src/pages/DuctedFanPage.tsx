@@ -13,7 +13,7 @@ import {
 export const DuctedFanPage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 03 | Turbomachinery & Propulsors"
+      chapterLabel="Chapter 07 | Turbomachinery & Propulsors"
       title="3D Ducted Fan Shroud with Hub & Stator Struts"
       lead="How does an axisymmetric bellmouth inlet shroud accelerate internal flow around a central nosecone hub and four radial stator struts? This 160x64x64 Metal GPU study quantifies throat acceleration, lip stagnation, and downstream wake recovery."
     >

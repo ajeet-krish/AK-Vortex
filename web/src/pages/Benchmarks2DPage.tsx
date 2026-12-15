@@ -11,7 +11,7 @@ import {
 export const Benchmarks2DPage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 06 | Tier 1 Verification"
+      chapterLabel="Chapter 10 | Tier 1 Verification"
       title="2D Incompressible Benchmarks"
       lead="Before scaling to 3D hardware, the D2Q9 MRT + Smagorinsky LES kernel is verified against four classic 2D fluid mechanics benchmarks: Ghia et al. (1982) lid-driven cavity, Mei circular cylinder, Armaly backward-facing step, and ISO 5167 orifice plate."
     >

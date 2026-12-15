@@ -1,0 +1,23 @@
+{
+  "id": "3d_dsi_sduct_baseline",
+  "name": "3D Supersonic DSI & S-Duct Fighter Intake (Baseline, Ma=1.6)",
+  "dimension": "D3",
+  "backend": "CompressibleFvm",
+  "grid": { "nx": 160, "ny": 72, "nz": 72, "lx": 2.4, "ly": 1.0, "lz": 1.0 },
+  "fluid": { "reynolds": 1000000.0, "mach": 1.6, "gamma": 1.4, "t_ref": 288.15, "u_inflow": 1.6 },
+  "geometry": [
+    {
+      "id": "geo-dsi-baseline",
+      "name": "DSI S-Duct Baseline",
+      "visible": true,
+      "kind": { "MeshFile": { "path": "cad/dsi_sduct_baseline.stl", "format": "Stl" } }
+    }
+  ],
+  "boundaries": [
+    { "id": "bc-inlet", "name": "Supersonic Inlet", "target_patch": "west", "kind": { "VelocityInlet": { "velocity": [1.6, 0.0, 0.0] } } },
+    { "id": "bc-outlet", "name": "Supersonic Outlet", "target_patch": "east", "kind": { "PressureOutlet": { "p_gauge": 0.0 } } }
+  ],
+  "wall_treatment": "FreeSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": null
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "ak-vortex-crucible-fsi-v1",
+  "source_case": "3d_reentry_capsule_a15",
+  "mach": 3.0,
+  "aoa_deg": 15.0,
+  "p_inf_pa": 12000.0,
+  "q_inf_pa": 75600.0,
+  "n_surface_faces": 5406,
+  "peak_stagnation_gauge_pa": 121500.76,
+  "min_wake_gauge_pa": -10193.9,
+  "integrated_force_n": [
+    14026.76,
+    -969.8,
+    -0.0
+  ],
+  "cd": 1.1688,
+  "cl": -0.0808
+}

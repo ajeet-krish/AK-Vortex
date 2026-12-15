@@ -15,7 +15,7 @@ import { MathFormula } from '../components/MathFormula';
 export const GridFinPage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 05 | High-Mach Supersonic Compressible FVM"
+      chapterLabel="Chapter 09 | High-Mach Supersonic Compressible FVM"
       title="3D Supersonic Titanium Grid Fin (Ma = 2.5)"
       lead="What happens when CrucibleFEA's titanium waffle grid fin hits Mach 2.5 supersonic flow? Using AK-Vortex's dedicated 3D Finite-Volume Euler solver (HLLC + MUSCL + SSP-RK2) on a 160x80x80 grid (1:1 physical meter scale), this study resolves bow-shock compression, cell-to-cell oblique shocks, and supersonic expansion jets."
     >

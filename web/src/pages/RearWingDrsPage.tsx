@@ -13,7 +13,7 @@ import {
 export const RearWingDrsPage: React.FC = () => {
   return (
     <MonographChapter
-      chapterLabel="Chapter 02 | Automotive & Motorsport Aerodynamics"
+      chapterLabel="Chapter 06 | Automotive & Motorsport Aerodynamics"
       title="3D Motorsport Rear Wing with Endplates & DRS Flap"
       lead="How much downforce does a Drag Reduction System (DRS) shed when the upper flap opens on a straightaway? This 3D study compares a dual-element inverted cambered rear wing in DRS Closed (28 deg flap) and DRS Open (4 deg flap) configurations on a 160x64x64 grid."
     >
