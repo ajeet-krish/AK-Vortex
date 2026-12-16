@@ -44,6 +44,13 @@ export const UavWingPage: React.FC = () => {
         />
       </WideBand>
 
+      <StaticFigure
+        src="./assets/images/cases3d/uav_wing_winglet_triptych3d.png"
+        alt="UAV wing 3D surface speed, Cp, and pressure triptych"
+        figureNumber="Figure 1.1b"
+        caption="Static 3D surface triptych showing Flow Speed |V| (turbo), Surface Pressure Cp (RdBu_r), and Static Pressure (viridis) across the swept NACA 2412 wing and blended winglet."
+      />
+
       <ReportSection number="1.2" title="Regularized D3Q19 LBM & LES Closure">
         <p>
           To maintain stability at high Reynolds numbers without artificial checkerboard oscillations, post-streaming

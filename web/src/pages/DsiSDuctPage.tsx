@@ -47,6 +47,13 @@ export const DsiSDuctPage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/dsi_sduct_triptych3d.png"
+        alt="DSI S-Duct 3D surface Mach and Cp triptych"
+        figureNumber="Figure 2.1b"
+        caption="Static 3D surface triptych comparing VG Intake Local Mach (inferno), VG Intake Surface Cp (RdBu_r), and Baseline Intake Local Mach."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/dsi_sduct_aip.png"
         alt="DSI S-Duct AIP compressor face uniformity comparison"
         figureNumber="Figure 2.2"

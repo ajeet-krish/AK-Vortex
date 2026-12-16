@@ -47,6 +47,13 @@ export const VenturiDiffuserPage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/venturi_diffuser_triptych3d.png"
+        alt="Venturi diffuser 3D underbody surface triptych"
+        figureNumber="Figure 3.1b"
+        caption="Static 3D underbody triptych showing the central FIA plank, dual Venturi tunnels, forward floor-edge strakes, and 15 deg rear diffuser strakes vs. the baseline flat floor."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/venturi_diffuser_comparison.png"
         alt="Venturi diffuser underbody Cp suction and force comparison"
         figureNumber="Figure 3.2"

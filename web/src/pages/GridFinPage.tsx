@@ -46,6 +46,13 @@ export const GridFinPage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/titanium_grid_fin_triptych3d.png"
+        alt="Titanium grid fin 3D surface triptych"
+        figureNumber="Figure 5.1b"
+        caption="Static 3D surface triptych showing Ma = 2.5 Local Mach (inferno), Surface Pressure Cp (RdBu_r), and Static Pressure (viridis) on the shared CrucibleFEA lattice fin."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/3d_titanium_grid_fin_m25_velocity.png"
         alt="Titanium Grid Fin Mach number and streamlines"
         figureNumber="Figure 5.2"

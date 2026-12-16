@@ -51,6 +51,13 @@ export const Benchmarks3DPage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/bench_3d_sphere_triptych3d.png"
+        alt="3D Sphere STL surface triptych"
+        figureNumber="Figure 7.2b"
+        caption="Static 3D surface triptych for the Sphere STL benchmark (Re = 100): Flow Speed |V|, Surface Cp, and Static Pressure."
+      />
+
+      <StaticFigure
         src="./assets/images/benchmarks/3d_sphere_re100.png"
         alt="3D Sphere STL Re=100 flow"
         figureNumber="Figure 7.3"
@@ -74,6 +81,13 @@ export const Benchmarks3DPage: React.FC = () => {
           defaultColormap="turbo"
         />
       </WideBand>
+
+      <StaticFigure
+        src="./assets/images/cases3d/bench_3d_ahmed_triptych3d.png"
+        alt="3D Ahmed Body 25 deg surface triptych"
+        figureNumber="Figure 7.4b"
+        caption="Static 3D surface triptych for the 25-degree slant Ahmed body: Flow Speed |V|, Surface Cp, and Static Pressure."
+      />
 
       <StaticFigure
         src="./assets/images/benchmarks/3d_ahmed_25deg.png"

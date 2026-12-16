@@ -9,7 +9,7 @@ const HARDWARE_CASES = [
     path: '/reentry-capsule',
     tag: 'Space / Compressible FVM + FSI',
     title: 'Supersonic Blunt Re-entry Capsule (Ma=3.0)',
-    img: './assets/images/cases3d/reentry_capsule_schlieren.png',
+    img: './assets/images/cases3d/reentry_capsule_triptych3d.png',
     desc: 'Spherical-segment heatshield + 4 RCS pods at AoA = 0 vs. 15 deg (144x68x68 HLLC/MUSCL) with Billig bow-shock comparison and CrucibleFEA FSI handoff.',
     metrics: 'Cd = 1.1805 | Cl = -0.1030 | Peak +120.8 kPa FSI',
   },
@@ -18,7 +18,7 @@ const HARDWARE_CASES = [
     path: '/dsi-sduct',
     tag: 'Aerospace / Propulsion',
     title: 'Supersonic DSI & S-Duct Fighter Intake (Ma=1.6)',
-    img: './assets/images/cases3d/dsi_sduct_aip.png',
+    img: './assets/images/cases3d/dsi_sduct_triptych3d.png',
     desc: '3D Diverterless Supersonic Inlet bump + curved S-duct diffuser comparing smooth baseline vs. 4 internal vortex generators on 160x72x72.',
     metrics: 'AIP Ma = 1.235 | -2.4% pressure spread w/ VGs',
   },
@@ -27,7 +27,7 @@ const HARDWARE_CASES = [
     path: '/venturi-diffuser',
     tag: 'Automotive / Motorsport',
     title: 'Formula Underbody Venturi & Straked Diffuser',
-    img: './assets/images/cases3d/venturi_diffuser_comparison.png',
+    img: './assets/images/cases3d/venturi_diffuser_triptych3d.png',
     desc: 'OpenCASCADE 2022+ F1 central plank, dual Venturi tunnels, forward floor-edge strakes, and 15 deg straked diffuser vs. flat floor on 224x88x88.',
     metrics: 'Cl = +0.8077 -> -1.1937 | -Cl/Cd = 1.075',
   },
@@ -36,7 +36,7 @@ const HARDWARE_CASES = [
     path: '/tesla-valve',
     tag: 'Mechanical / Fluidics',
     title: '3D Multi-Stage Tesla Valve Fluidic Diode',
-    img: './assets/images/cases3d/tesla_valve_comparison.png',
+    img: './assets/images/cases3d/tesla_valve_triptych3d.png',
     desc: '4-stage OpenCASCADE alternating teardrop fluidic diode simulated in forward vs. reverse flow on a 224x88x64 internal duct grid.',
     metrics: 'Di = 1.0021 | dP_rev = 0.06147 vs dP_fwd = 0.06134',
   },
@@ -45,7 +45,7 @@ const HARDWARE_CASES = [
     path: '/uav-wing',
     tag: 'Aerospace / UAV',
     title: '3D Swept UAV Wing with Winglet',
-    img: './assets/images/cases3d/3d_uav_wing_winglet_velocity.png',
+    img: './assets/images/cases3d/uav_wing_winglet_triptych3d.png',
     desc: 'Swept, tapered NACA 2412 wing at 6 deg angle of attack with a blended upturned winglet on a 224x88x96 grid (1.89M cells).',
     metrics: 'Cd = 0.7144 | Cl = +2.4393 | 12,032 ms',
   },
@@ -54,7 +54,7 @@ const HARDWARE_CASES = [
     path: '/rear-wing-drs',
     tag: 'Automotive / Motorsport',
     title: 'Motorsport Rear Wing & DRS Flap',
-    img: './assets/images/cases3d/3d_rear_wing_drs_closed_velocity.png',
+    img: './assets/images/cases3d/rear_wing_drs_triptych3d.png',
     desc: 'Dual-element inverted cambered rear wing with endplates comparing DRS Closed (28 deg flap) vs. DRS Open (4 deg flap) on 224x88x88.',
     metrics: 'Cl = -2.1692 -> -1.4004 | -35.4% downforce',
   },
@@ -63,7 +63,7 @@ const HARDWARE_CASES = [
     path: '/ducted-fan',
     tag: 'Turbomachinery / Propulsors',
     title: '3D Ducted Fan Shroud & Stators',
-    img: './assets/images/cases3d/3d_ducted_fan_shroud_velocity.png',
+    img: './assets/images/cases3d/ducted_fan_shroud_triptych3d.png',
     desc: 'OpenCASCADE bellmouth inlet shroud, central nosecone hub, and four radial stator struts on a 224x88x88 grid (1.73M cells).',
     metrics: 'Cd = 0.2813 | Cl = 0.0005 | 11,145 ms',
   },
@@ -72,7 +72,7 @@ const HARDWARE_CASES = [
     path: '/finned-actuator',
     tag: 'Robotics / Cooling',
     title: '3D Finned Robotics Actuator Housing',
-    img: './assets/images/cases3d/3d_finned_actuator_velocity.png',
+    img: './assets/images/cases3d/finned_actuator_triptych3d.png',
     desc: 'Cylindrical robot joint actuator shell with six radial aluminum cooling fins in crossflow (Re = 800, 224x88x88 grid).',
     metrics: 'Cd = 1.8313 | 13,058 faces | 10,483 ms',
   },
@@ -81,7 +81,7 @@ const HARDWARE_CASES = [
     path: '/grid-fin',
     tag: 'High-Mach / Compressible FVM',
     title: 'Supersonic Titanium Grid Fin (Ma=2.5)',
-    img: './assets/images/cases3d/3d_titanium_grid_fin_m25_velocity.png',
+    img: './assets/images/cases3d/titanium_grid_fin_triptych3d.png',
     desc: 'Shared CrucibleFEA titanium lattice fin CAD at Mach 2.5 solved with 3D HLLC + MUSCL + SSP-RK2 compressible Euler (160x80x80).',
     metrics: 'Cd = 1.4564 | Cl = +0.0844 | 8,540 ms',
   },
@@ -147,12 +147,12 @@ export const HomePage: React.FC = () => {
               to={item.path}
               className="group rounded-[2px] border border-[var(--rule-hairline)] bg-[var(--bg-plate)] overflow-hidden flex flex-col transition hover:border-[var(--accent-blueprint)]"
             >
-              <div className="border-b border-[var(--rule-hairline)] bg-[var(--bg-tint)]">
+              <div className="border-b border-[var(--rule-hairline)] bg-white">
                 <img
                   src={item.img}
                   alt={item.title}
                   loading="lazy"
-                  className="w-full aspect-[16/7] object-cover block"
+                  className="w-full aspect-[16/5] object-contain p-1.5 block"
                 />
               </div>
               <div className="p-4 flex-1 flex flex-col">

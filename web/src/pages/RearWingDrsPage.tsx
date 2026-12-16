@@ -42,6 +42,13 @@ export const RearWingDrsPage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/rear_wing_drs_triptych3d.png"
+        alt="Rear wing DRS 3D surface triptych"
+        figureNumber="Figure 2.1b"
+        caption="Static 3D surface triptych comparing DRS Closed (28 deg) Speed, DRS Closed Surface Cp, and DRS Open (4 deg) Surface Cp."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/rear_wing_drs_comparison.png"
         alt="DRS Closed vs Open comparison"
         figureNumber="Figure 2.2"

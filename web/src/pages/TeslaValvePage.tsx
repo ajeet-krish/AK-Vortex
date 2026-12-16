@@ -47,6 +47,13 @@ export const TeslaValvePage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/tesla_valve_triptych3d.png"
+        alt="Tesla valve 3D cutaway surface triptych"
+        figureNumber="Figure 4.1b"
+        caption="Static 3D cutaway triptych exposing all four alternating teardrop return loops across Forward Flow Speed, Reverse Blocking Speed, and Reverse Static Pressure."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/tesla_valve_comparison.png"
         alt="Tesla valve forward vs reverse axial pressure drop and diodicity"
         figureNumber="Figure 4.2"

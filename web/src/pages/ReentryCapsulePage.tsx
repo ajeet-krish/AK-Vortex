@@ -48,6 +48,13 @@ export const ReentryCapsulePage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/reentry_capsule_triptych3d.png"
+        alt="Re-entry capsule 3D surface Mach and Cp triptych"
+        figureNumber="Figure 1.1b"
+        caption="Static 3D surface triptych comparing AoA = 15 deg Local Mach (inferno), AoA = 15 deg Surface Cp (RdBu_r), and AoA = 0 deg Local Mach."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/reentry_capsule_schlieren.png"
         alt="Numerical Schlieren bow shock comparison for AoA 0 vs 15 deg"
         figureNumber="Figure 1.2"

@@ -38,6 +38,13 @@ export const FinnedActuatorPage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/finned_actuator_triptych3d.png"
+        alt="Finned actuator 3D surface triptych"
+        figureNumber="Figure 4.1b"
+        caption="Static 3D surface triptych showing Flow Speed |V| (turbo), Surface Pressure Cp (RdBu_r), and Static Pressure (viridis) on the 6-fin actuator housing."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/3d_finned_actuator_velocity.png"
         alt="Finned Actuator velocity and streamlines"
         figureNumber="Figure 4.2"

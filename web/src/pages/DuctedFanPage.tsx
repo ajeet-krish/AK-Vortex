@@ -38,6 +38,13 @@ export const DuctedFanPage: React.FC = () => {
       </WideBand>
 
       <StaticFigure
+        src="./assets/images/cases3d/ducted_fan_shroud_triptych3d.png"
+        alt="Ducted fan shroud 3D surface triptych"
+        figureNumber="Figure 3.1b"
+        caption="Static 3D surface triptych showing Flow Speed |V| (turbo), Surface Pressure Cp (RdBu_r), and Static Pressure (viridis) across the bellmouth shroud and stator struts."
+      />
+
+      <StaticFigure
         src="./assets/images/cases3d/3d_ducted_fan_shroud_velocity.png"
         alt="Ducted Fan Shroud velocity and streamlines"
         figureNumber="Figure 3.2"
