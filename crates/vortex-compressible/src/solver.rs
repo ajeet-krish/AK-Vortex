@@ -99,6 +99,7 @@ impl CompressibleConfig3D {
                 GeometryKind::MeshFile {
                     path,
                     format: MeshFormat::Stl,
+                    ..
                 } => {
                     if let Ok(bytes) = std::fs::read(path) {
                         if let Ok(geom) = parse_stl_bytes(path, &bytes) {

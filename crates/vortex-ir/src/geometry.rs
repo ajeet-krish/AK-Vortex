@@ -56,6 +56,14 @@ pub enum GeometryKind {
     MeshFile {
         path: String,
         format: MeshFormat,
+        #[serde(default)]
+        invert_mask: bool,
+        #[serde(default)]
+        scale: Option<f64>,
+        #[serde(default)]
+        rotate_z_to_x: bool,
+        #[serde(default)]
+        offset: Option<[f64; 3]>,
     },
     Sphere {
         center: Point3,

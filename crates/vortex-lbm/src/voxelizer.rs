@@ -44,6 +44,27 @@ pub fn voxelize_stl_triangles(
     let ny_u = ny as usize;
     let nz_u = nz as usize;
 
+    const BINS_YZ: usize = 64;
+    let mut yz_bins = vec![Vec::<usize>::new(); BINS_YZ * BINS_YZ];
+    for (ti, tb) in tri_boxes.iter().enumerate() {
+        let y0 = ((tb.y_min / ly) * (BINS_YZ as f64)).floor() as isize;
+        let y1 = ((tb.y_max / ly) * (BINS_YZ as f64)).floor() as isize;
+        let z0 = ((tb.z_min / lz) * (BINS_YZ as f64)).floor() as isize;
+        let z1 = ((tb.z_max / lz) * (BINS_YZ as f64)).floor() as isize;
+        if y1 < 0 || y0 >= BINS_YZ as isize || z1 < 0 || z0 >= BINS_YZ as isize {
+            continue;
+        }
+        let by0 = y0.clamp(0, (BINS_YZ - 1) as isize) as usize;
+        let by1 = y1.clamp(0, (BINS_YZ - 1) as isize) as usize;
+        let bz0 = z0.clamp(0, (BINS_YZ - 1) as isize) as usize;
+        let bz1 = z1.clamp(0, (BINS_YZ - 1) as isize) as usize;
+        for bz in bz0..=bz1 {
+            for by in by0..=by1 {
+                yz_bins[bz * BINS_YZ + by].push(ti);
+            }
+        }
+    }
+
     let row_hits: Vec<Vec<usize>> = (0..(ny_u * nz_u))
         .into_par_iter()
         .map(|yz| {
@@ -53,8 +74,14 @@ pub fn voxelize_stl_triangles(
             let py = ((y as f64) + 0.5) * dy + 1.13e-9;
             let pz = ((z as f64) + 0.5) * dz + 1.37e-9;
 
+            let by = (((py / ly) * (BINS_YZ as f64)).floor() as isize)
+                .clamp(0, (BINS_YZ - 1) as isize) as usize;
+            let bz = (((pz / lz) * (BINS_YZ as f64)).floor() as isize)
+                .clamp(0, (BINS_YZ - 1) as isize) as usize;
+
             let mut hits = Vec::<f64>::new();
-            for tb in &tri_boxes {
+            for &ti in &yz_bins[bz * BINS_YZ + by] {
+                let tb = &tri_boxes[ti];
                 if py < tb.y_min || py > tb.y_max || pz < tb.z_min || pz > tb.z_max {
                     continue;
                 }
@@ -244,6 +271,42 @@ pub fn compute_bouzidi_q(
         })
         .collect();
 
+    const BINS_3D: usize = 32;
+    let mut bins_3d = vec![Vec::<usize>::new(); BINS_3D * BINS_3D * BINS_3D];
+    let pad_x = dx + 1e-5;
+    let pad_y = dy + 1e-5;
+    let pad_z = dz + 1e-5;
+    for (ti, tb) in boxes.iter().enumerate() {
+        let x0 = (((tb.min_x - pad_x) / lx) * (BINS_3D as f64)).floor() as isize;
+        let x1 = (((tb.max_x + pad_x) / lx) * (BINS_3D as f64)).floor() as isize;
+        let y0 = (((tb.min_y - pad_y) / ly) * (BINS_3D as f64)).floor() as isize;
+        let y1 = (((tb.max_y + pad_y) / ly) * (BINS_3D as f64)).floor() as isize;
+        let z0 = (((tb.min_z - pad_z) / lz) * (BINS_3D as f64)).floor() as isize;
+        let z1 = (((tb.max_z + pad_z) / lz) * (BINS_3D as f64)).floor() as isize;
+        if x1 < 0
+            || x0 >= BINS_3D as isize
+            || y1 < 0
+            || y0 >= BINS_3D as isize
+            || z1 < 0
+            || z0 >= BINS_3D as isize
+        {
+            continue;
+        }
+        let bx0 = x0.clamp(0, (BINS_3D - 1) as isize) as usize;
+        let bx1 = x1.clamp(0, (BINS_3D - 1) as isize) as usize;
+        let by0 = y0.clamp(0, (BINS_3D - 1) as isize) as usize;
+        let by1 = y1.clamp(0, (BINS_3D - 1) as isize) as usize;
+        let bz0 = z0.clamp(0, (BINS_3D - 1) as isize) as usize;
+        let bz1 = z1.clamp(0, (BINS_3D - 1) as isize) as usize;
+        for bz in bz0..=bz1 {
+            for by in by0..=by1 {
+                for bx in bx0..=bx1 {
+                    bins_3d[(bz * BINS_3D + by) * BINS_3D + bx].push(ti);
+                }
+            }
+        }
+    }
+
     // Collect only boundary fluid cells that neighbor at least one solid cell
     let boundary_cells: Vec<(usize, usize, usize, usize)> = (0..n_cells)
         .into_par_iter()
@@ -284,6 +347,14 @@ pub fn compute_bouzidi_q(
             let oy = ((y as f64) + 0.5) * dy;
             let oz = ((z as f64) + 0.5) * dz;
 
+            let bx = (((ox / lx) * (BINS_3D as f64)).floor() as isize)
+                .clamp(0, (BINS_3D - 1) as isize) as usize;
+            let by = (((oy / ly) * (BINS_3D as f64)).floor() as isize)
+                .clamp(0, (BINS_3D - 1) as isize) as usize;
+            let bz = (((oz / lz) * (BINS_3D as f64)).floor() as isize)
+                .clamp(0, (BINS_3D - 1) as isize) as usize;
+            let bin_tris = &bins_3d[(bz * BINS_3D + by) * BINS_3D + bx];
+
             for i in 1..NUM_DIRS_3D {
                 let sx = x as i32 - CX3[i];
                 let sy = y as i32 - CY3[i];
@@ -315,7 +386,8 @@ pub fn compute_bouzidi_q(
 
                 let mut best_t = 1.0f64;
                 let mut hit = false;
-                for tb in &boxes {
+                for &ti in bin_tris {
+                    let tb = &boxes[ti];
                     if tb.max_x < bmin_x
                         || tb.min_x > bmax_x
                         || tb.max_y < bmin_y
@@ -395,5 +467,22 @@ mod tests {
         let (char_len, frontal) = compute_mask_metrics(&mask, nx, ny, nz);
         assert!((char_len - 16.0).abs() < 1e-3);
         assert!((frontal - 256.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn inverted_mask_marks_interior_fluid_and_exterior_solid() {
+        let tris = unit_cube_triangles(Point3::new(0.0, 0.25, 0.25), Point3::new(1.0, 0.75, 0.75));
+        let (nx, ny, nz) = (16, 16, 16);
+        let mut mask = vec![0u8; (nx * ny * nz) as usize];
+        let marked = voxelize_stl_triangles(&tris, nx, ny, nz, 1.0, 1.0, 1.0, &mut mask);
+        assert_eq!(marked, 16 * 8 * 8);
+        for s in &mut mask {
+            *s = if *s == 0 { 1 } else { 0 };
+        }
+        // Center is fluid (0), corner is solid (1)
+        let center_idx = (8 * ny * nx + 8 * nx + 8) as usize;
+        let corner_idx = 0usize;
+        assert_eq!(mask[center_idx], 0);
+        assert_eq!(mask[corner_idx], 1);
     }
 }

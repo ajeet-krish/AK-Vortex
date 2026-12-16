@@ -59,6 +59,13 @@ impl LbmEngine3D {
         }
     }
 
+    pub fn config(&self) -> &LbmConfig3D {
+        match self {
+            LbmEngine3D::Gpu(s) => &s.config,
+            LbmEngine3D::Cpu { solver, .. } => &solver.config,
+        }
+    }
+
     pub fn backend_label(&self) -> &str {
         match self {
             LbmEngine3D::Gpu(s) => s.backend_label(),

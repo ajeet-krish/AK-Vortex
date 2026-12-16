@@ -530,7 +530,7 @@ fn cmd_run(
             }
 
             if snap.solid.iter().any(|&s| s != 0) {
-                let cfg3d = LbmConfig3D::from_case(&case);
+                let cfg3d = engine.config();
                 let cell_area_phys = (case.grid.ly / case.grid.ny as f64)
                     * (case.grid.lz / case.grid.nz as f64);
                 let ref_area_phys = (cfg3d.ref_area as f64 * cell_area_phys) as f32;

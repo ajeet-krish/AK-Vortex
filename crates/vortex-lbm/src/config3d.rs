@@ -113,24 +113,76 @@ impl LbmConfig3D {
                 GeometryKind::MeshFile {
                     path,
                     format: MeshFormat::Stl,
+                    invert_mask,
+                    scale,
+                    rotate_z_to_x,
+                    offset,
                 } => {
                     if let Ok(bytes) = std::fs::read(path) {
                         if let Ok(geom) = parse_stl_bytes(path, &bytes) {
+                            let s = scale.unwrap_or(1.0);
+                            let [ox, oy, oz] = offset.unwrap_or([0.0, 0.0, 0.0]);
+                            let triangles: Vec<[vortex_ir::Point3; 3]> = geom
+                                .triangles
+                                .iter()
+                                .map(|tri| {
+                                    tri.map(|p| {
+                                        let (rx, ry, rz) = if *rotate_z_to_x {
+                                            (-p.z, p.y, p.x)
+                                        } else {
+                                            (p.x, p.y, p.z)
+                                        };
+                                        vortex_ir::Point3::new(
+                                            rx * s + ox,
+                                            ry * s + oy,
+                                            rz * s + oz,
+                                        )
+                                    })
+                                })
+                                .collect();
+                            let mut stl_mask = vec![0u8; n_cells];
                             voxelize_stl_triangles(
-                                &geom.triangles,
+                                &triangles,
                                 nx,
                                 ny,
                                 nz,
                                 lx,
                                 ly,
                                 lz,
-                                &mut solid_mask,
+                                &mut stl_mask,
                             );
-                            let (cl, area) = compute_mask_metrics(&solid_mask, nx, ny, nz);
-                            char_length = cl;
-                            ref_area = area;
+                            if *invert_mask {
+                                for (dst, &m) in solid_mask.iter_mut().zip(stl_mask.iter()) {
+                                    *dst = if m == 0 { 1 } else { 0 };
+                                }
+                                // Compute inlet fluid area at x = 0 plane
+                                let mut inlet_fluid = 0usize;
+                                let nx_u = nx as usize;
+                                let ny_u = ny as usize;
+                                let nz_u = nz as usize;
+                                for z in 0..nz_u {
+                                    for y in 0..ny_u {
+                                        if solid_mask[(z * ny_u + y) * nx_u] == 0 {
+                                            inlet_fluid += 1;
+                                        }
+                                    }
+                                }
+                                char_length = ((4.0 * (inlet_fluid as f64) / std::f64::consts::PI)
+                                    .sqrt() as f32)
+                                    .max(4.0);
+                                ref_area = (inlet_fluid as f32).max(1.0);
+                            } else {
+                                for (dst, &m) in solid_mask.iter_mut().zip(stl_mask.iter()) {
+                                    if m != 0 {
+                                        *dst = 1;
+                                    }
+                                }
+                                let (cl, area) = compute_mask_metrics(&solid_mask, nx, ny, nz);
+                                char_length = cl;
+                                ref_area = area;
+                            }
                             bouzidi_q = compute_bouzidi_q(
-                                &geom.triangles,
+                                &triangles,
                                 &solid_mask,
                                 nx,
                                 ny,
@@ -156,7 +208,7 @@ impl LbmConfig3D {
         }
 
         let re = (case.fluid.reynolds as f32).max(1.0);
-        let u_inflow = (case.fluid.u_inflow as f32).clamp(0.02, 0.12);
+        let u_inflow = (case.fluid.u_inflow as f32).clamp(0.005, 0.12);
         let nu = u_inflow * char_length / re;
         let tau = (0.5 + 3.0 * nu).max(0.515);
         let use_les = tau < 0.55;
