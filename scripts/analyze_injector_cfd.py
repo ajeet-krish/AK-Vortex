@@ -351,6 +351,197 @@ def plot_comparison(baffled: dict, unbaffled: dict, out_png: str):
     plt.close(fig2)
 
 
+def trilinear_sample_3d(field: np.ndarray, x: float, y: float, z: float) -> float:
+    nz, ny, nx = field.shape
+    fx = np.clip(x / LX * nx - 0.5, 0.0, nx - 1.001)
+    fy = np.clip(y / LY * ny - 0.5, 0.0, ny - 1.001)
+    fz = np.clip(z / LZ * nz - 0.5, 0.0, nz - 1.001)
+    x0, y0, z0 = int(fx), int(fy), int(fz)
+    tx, ty, tz = fx - x0, fy - y0, fz - z0
+    x1, y1, z1 = min(x0 + 1, nx - 1), min(y0 + 1, ny - 1), min(z0 + 1, nz - 1)
+    c00 = field[z0, y0, x0] * (1 - tx) + field[z0, y0, x1] * tx
+    c10 = field[z0, y1, x0] * (1 - tx) + field[z0, y1, x1] * tx
+    c01 = field[z1, y0, x0] * (1 - tx) + field[z1, y0, x1] * tx
+    c11 = field[z1, y1, x0] * (1 - tx) + field[z1, y1, x1] * tx
+    return float((c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz)
+
+
+def export_web_mesh_json(baffled: dict, stl_path: str, out_json_path: str, u_in_lat: float = 0.02):
+    """Export cutaway 3D fluid-domain mesh, downsampled slice, and streamlines for CfdViewport."""
+    snap = baffled["snap"]
+    meta = baffled["meta"]
+    u_arr, v_arr, w_arr = snap["u"], snap["v"], snap["w"]
+    spd_arr, p_arr, solid_arr = snap["speed"], snap["pressure"], snap["solid"]
+    nx, ny, nz = snap["nx"], snap["ny"], snap["nz"]
+
+    with open("output/3d_rocket_injector_baffled/surface_cp.json") as f:
+        surf = json.load(f)
+    p_inf = float(surf["p_inf"])
+    q_inf = max(float(surf["q_inf"]), 1e-8)
+    cp_arr = (p_arr - p_inf) / q_inf
+
+    # Propagate fluid values 2 cells into solid boundary for smooth vertex sampling
+    cp_fluid = cp_arr.copy()
+    spd_fluid = spd_arr.copy()
+    p_fluid = p_arr.copy()
+    for _ in range(2):
+        for dz_s, dy_s, dx_s in [(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)]:
+            shifted_solid = np.roll(solid_arr, shift=(dz_s, dy_s, dx_s), axis=(0, 1, 2))
+            fill_mask = (solid_arr > 0) & (shifted_solid == 0)
+            cp_fluid[fill_mask] = np.roll(cp_fluid, shift=(dz_s, dy_s, dx_s), axis=(0, 1, 2))[fill_mask]
+            spd_fluid[fill_mask] = np.roll(spd_fluid, shift=(dz_s, dy_s, dx_s), axis=(0, 1, 2))[fill_mask]
+            p_fluid[fill_mask] = np.roll(p_fluid, shift=(dz_s, dy_s, dx_s), axis=(0, 1, 2))[fill_mask]
+
+    # Read binary STL and transform to solver coordinates: (-z, y, x) * 0.001 + [0.102, 0.062, 0.062]
+    with open(stl_path, "rb") as f:
+        f.read(80)
+        n_tris = struct.unpack("<I", f.read(4))[0]
+        raw = np.fromfile(f, dtype=np.dtype([("n", "<3f4"), ("v0", "<3f4"), ("v1", "<3f4"), ("v2", "<3f4"), ("attr", "<u2")]), count=n_tris)
+
+    def xform(pts):
+        out = np.empty_like(pts, dtype=np.float64)
+        out[:, 0] = -pts[:, 2] * 0.001 + 0.102
+        out[:, 1] = pts[:, 1] * 0.001 + 0.062
+        out[:, 2] = pts[:, 0] * 0.001 + 0.062
+        return out
+
+    v0s = xform(raw["v0"])
+    v1s = xform(raw["v1"])
+    v2s = xform(raw["v2"])
+
+    # Keep cutaway half-shell (z_s <= 0.0625 m) so internal dome, baffle, and 49 orifices are visible
+    keep = (v0s[:, 2] <= 0.0625) & (v1s[:, 2] <= 0.0625) & (v2s[:, 2] <= 0.0625)
+    v0s, v1s, v2s = v0s[keep], v1s[keep], v2s[keep]
+
+    vert_map = {}
+    vertices = []
+    vert_normals = []
+    triangles = []
+    edge_set = set()
+    edges = []
+
+    for a, b, c in zip(v0s, v1s, v2s):
+        n = np.cross(b - a, c - a)
+        nlen = np.linalg.norm(n)
+        n = n / nlen if nlen > 1e-12 else np.array([0.0, 1.0, 0.0])
+        tri_idx = []
+        for v in (a, b, c):
+            # Weld vertices to ~0.25 mm tolerance to keep web mesh compact
+            key = (round(float(v[0]) * 4000.0) / 4000.0, round(float(v[1]) * 4000.0) / 4000.0, round(float(v[2]) * 4000.0) / 4000.0)
+            if key not in vert_map:
+                idx = len(vertices)
+                vert_map[key] = idx
+                vertices.append([round(key[0], 4), round(key[1], 4), round(key[2], 4)])
+                vert_normals.append(n.copy())
+            else:
+                idx = vert_map[key]
+                vert_normals[idx] += n
+            tri_idx.append(idx)
+        if tri_idx[0] == tri_idx[1] or tri_idx[1] == tri_idx[2] or tri_idx[2] == tri_idx[0]:
+            continue
+        triangles.extend(tri_idx)
+        for p_a, p_b in ((tri_idx[0], tri_idx[1]), (tri_idx[1], tri_idx[2]), (tri_idx[2], tri_idx[0])):
+            ek = (p_a, p_b) if p_a < p_b else (p_b, p_a)
+            if ek not in edge_set:
+                edge_set.add(ek)
+                edges.extend([ek[0], ek[1]])
+
+    # Sample slightly INWARD (-vn) for internal-flow fluid domain
+    offset_dist = 0.75 * max(LX / nx, LY / ny, LZ / nz)
+    v_cp, v_p, v_spd = [], [], []
+    for (vx, vy, vz), vn in zip(vertices, vert_normals):
+        nlen = np.linalg.norm(vn)
+        if nlen > 1e-9:
+            vn = vn / nlen
+        sx = vx - float(vn[0]) * offset_dist
+        sy = vy - float(vn[1]) * offset_dist
+        sz = vz - float(vn[2]) * offset_dist
+        v_cp.append(round(trilinear_sample_3d(cp_fluid, sx, sy, sz), 3))
+        v_p.append(round(trilinear_sample_3d(p_fluid, sx, sy, sz), 5))
+        v_spd.append(round(trilinear_sample_3d(spd_fluid, sx, sy, sz) / u_in_lat, 3))
+
+    # 2x downsampled mid-plane slice (128 x 124)
+    z_mid = nz // 2
+    slice_spd = (spd_arr[z_mid, ::2, ::2] / u_in_lat).ravel().tolist()
+    slice_cp = cp_arr[z_mid, ::2, ::2].ravel().tolist()
+    slice_solid = solid_arr[z_mid, ::2, ::2].ravel().tolist()
+    s_ny, s_nx = spd_arr[z_mid, ::2, ::2].shape
+
+    # Trace 24 streamlines seeded inside the Ø32 mm inlet bore
+    dt = min(LX / nx, LY / ny, LZ / nz) * 0.65 / max(u_in_lat, 1e-4)
+    streamlines = []
+    for r_seed in [0.003, 0.008, 0.013]:
+        for k in range(8):
+            ang = 2.0 * math.pi * k / 8.0 + (0.2 if r_seed > 0.005 else 0.0)
+            px, py, pz = 0.004, 0.062 + r_seed * math.cos(ang), 0.062 + r_seed * math.sin(ang)
+            pts = [[round(px, 4), round(py, 4), round(pz, 4)]]
+            vals = [round(trilinear_sample_3d(spd_arr, px, py, pz) / u_in_lat, 3)]
+            for _ in range(280):
+                u1 = trilinear_sample_3d(u_arr, px, py, pz)
+                v1 = trilinear_sample_3d(v_arr, px, py, pz)
+                w1 = trilinear_sample_3d(w_arr, px, py, pz)
+                if (u1 * u1 + v1 * v1 + w1 * w1) < (1e-4 * u_in_lat) ** 2:
+                    break
+                px2, py2, pz2 = px + 0.5 * dt * u1, py + 0.5 * dt * v1, pz + 0.5 * dt * w1
+                if not (0.001 <= px2 <= LX - 0.002 and 0.002 <= py2 <= LY - 0.002 and 0.002 <= pz2 <= LZ - 0.002):
+                    break
+                u2 = trilinear_sample_3d(u_arr, px2, py2, pz2)
+                v2 = trilinear_sample_3d(v_arr, px2, py2, pz2)
+                w2 = trilinear_sample_3d(w_arr, px2, py2, pz2)
+                nx_p, ny_p, nz_p = px + dt * u2, py + dt * v2, pz + dt * w2
+                if not (0.001 <= nx_p <= LX - 0.002 and 0.002 <= ny_p <= LY - 0.002 and 0.002 <= nz_p <= LZ - 0.002):
+                    break
+                ix = min(int(nx_p / LX * nx), nx - 1)
+                iy = min(int(ny_p / LY * ny), ny - 1)
+                iz = min(int(nz_p / LZ * nz), nz - 1)
+                if solid_arr[iz, iy, ix] > 0:
+                    break
+                px, py, pz = nx_p, ny_p, nz_p
+                pts.append([round(px, 4), round(py, 4), round(pz, 4)])
+                vals.append(round(trilinear_sample_3d(spd_arr, px, py, pz) / u_in_lat, 3))
+            if len(pts) >= 8:
+                streamlines.append({"pts": pts, "val": vals})
+
+    payload = {
+        "case_id": meta["case_id"],
+        "name": meta["case_name"],
+        "is_compressible": False,
+        "bounds": {"lx": LX, "ly": LY, "lz": LZ},
+        "meta": {
+            "grid": f"{nx}x{ny}x{nz}",
+            "cd": round(meta["cd"], 4),
+            "cl": round(meta["cl"], 4),
+            "max_speed": round(meta["max_speed"], 4),
+            "elapsed_ms": meta["elapsed_ms"],
+            "backend": meta["backend"],
+            "solid_cells": int(solid_arr.sum()),
+            "surface_faces": len(surf["samples"]),
+            "triangles": len(triangles) // 3,
+        },
+        "vertices": vertices,
+        "triangles": triangles,
+        "edges": edges,
+        "fields": {"cp": v_cp, "pressure": v_p, "speed": v_spd},
+        "slice": {
+            "nx": s_nx,
+            "ny": s_ny,
+            "lx": LX,
+            "ly": LY,
+            "z": round((z_mid + 0.5) / nz * LZ, 4),
+            "speed": [round(float(x), 3) for x in slice_spd],
+            "cp": [round(float(x), 3) for x in slice_cp],
+            "solid": slice_solid,
+        },
+        "streamlines": streamlines,
+    }
+
+    os.makedirs(os.path.dirname(out_json_path), exist_ok=True)
+    with open(out_json_path, "w") as f:
+        json.dump(payload, f, separators=(",", ":"))
+    size_mb = os.path.getsize(out_json_path) / (1024 * 1024)
+    print(f"Exported web mesh JSON: {out_json_path} ({size_mb:.2f} MB, verts={len(vertices)}, tris={len(triangles)//3}, lines={len(streamlines)})")
+
+
 def main():
     baffled_dir = "output/3d_rocket_injector_baffled"
     unbaffled_dir = "output/3d_rocket_injector_unbaffled"
@@ -378,6 +569,11 @@ def main():
 
     plot_comparison(baffled, unbaffled, "output/injector_baffled_vs_unbaffled.png")
     print("Saved output/injector_baffled_vs_unbaffled.png and output/injector_baffled_vs_unbaffled_rings.png")
+    export_web_mesh_json(
+        baffled,
+        "cad/injector_baffled_baseline_fluid.stl",
+        "web/public/assets/data/cases3d/3d_rocket_injector_baffled_mesh.json",
+    )
 
 
 if __name__ == "__main__":

@@ -85,23 +85,32 @@ const HARDWARE_CASES = [
     desc: 'Shared CrucibleFEA titanium lattice fin CAD at Mach 2.5 solved with 3D HLLC + MUSCL + SSP-RK2 compressible Euler (160x80x80).',
     metrics: 'Cd = 1.4564 | Cl = +0.0844 | 8,540 ms',
   },
+  {
+    chapter: '10',
+    path: '/rocket-injector',
+    tag: 'Propulsion / Internal LBM + FSI',
+    title: '3D Liquid Rocket Injector Manifold & Faceplate',
+    img: './assets/images/cases3d/injector_baffled_vs_unbaffled.png',
+    desc: '4-body SolidCraft injector assembly with 12-hole baffle and 49 Ø2.8 mm orifices on a 256x248x248 Metal GPU grid (15.74M cells) + CrucibleFEA FSI loads.',
+    metrics: 'dP = 7.42 bar | 2.97% RMS maldist | 386,742 FSI pts',
+  },
 ];
 
 const BENCHMARK_CHAPTERS = [
   {
-    chapter: '10',
+    chapter: '11',
     path: '/benchmarks-2d',
     title: '2D Incompressible Benchmarks',
     desc: 'Ghia cavity Re=100/400 centerline overlays, Von Karman cylinder wake, Armaly step, and ISO 5167 orifice plate.',
   },
   {
-    chapter: '11',
+    chapter: '12',
     path: '/benchmarks-3d',
     title: '3D Incompressible Benchmarks',
     desc: '3D cubic cavity, STL sphere drag, and 25 deg slant Ahmed body with interactive 3D mesh & streamline viewers.',
   },
   {
-    chapter: '12',
+    chapter: '13',
     path: '/benchmarks-compressible',
     title: '3D Compressible & V&V Scorecard',
     desc: 'Sod shock tube exact Riemann verification, Ma=2.0 bow shock, and the Master Accuracy Scorecard.',
