@@ -29,6 +29,9 @@ const GridFinPage = lazy(() => import('./pages/GridFinPage').then((m) => ({ defa
 const RocketInjectorPage = lazy(() =>
   import('./pages/RocketInjectorPage').then((m) => ({ default: m.RocketInjectorPage }))
 );
+const GtWingFsiPage = lazy(() =>
+  import('./pages/GtWingFsiPage').then((m) => ({ default: m.GtWingFsiPage }))
+);
 const Benchmarks2DPage = lazy(() =>
   import('./pages/Benchmarks2DPage').then((m) => ({ default: m.Benchmarks2DPage }))
 );
@@ -64,6 +67,7 @@ export const App: React.FC = () => {
             <Route path="/finned-actuator" element={<FinnedActuatorPage />} />
             <Route path="/grid-fin" element={<GridFinPage />} />
             <Route path="/rocket-injector" element={<RocketInjectorPage />} />
+            <Route path="/gt-wing-fsi" element={<GtWingFsiPage />} />
             <Route path="/benchmarks-2d" element={<Benchmarks2DPage />} />
             <Route path="/benchmarks-3d" element={<Benchmarks3DPage />} />
             <Route path="/benchmarks-compressible" element={<BenchmarksCompressiblePage />} />

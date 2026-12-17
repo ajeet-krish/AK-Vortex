@@ -98,6 +98,14 @@ export const NAV_ITEMS: NavEntry[] = [
   },
   {
     chapter: '11',
+    path: '/gt-wing-fsi',
+    label: 'GT Swan-Neck Rear Wing (One-Way FSI)',
+    group: '3D Hardware Case Studies',
+    keywords: 'gt wing swan neck fsi cruciblefea gurney flap downforce pylon stress lbm',
+    summary: '4-variant GT rear wing coupled LBM-LES + Crucible-FEA Tet10 trade study at 200 km/h',
+  },
+  {
+    chapter: '12',
     path: '/benchmarks-2d',
     label: '2D Incompressible Benchmarks',
     group: 'Benchmarks & Verification',
@@ -105,7 +113,7 @@ export const NAV_ITEMS: NavEntry[] = [
     summary: 'Ghia cavity Re=100/400 overlays, Von Karman cylinder, Armaly step, ISO orifice',
   },
   {
-    chapter: '12',
+    chapter: '13',
     path: '/benchmarks-3d',
     label: '3D Incompressible Benchmarks',
     group: 'Benchmarks & Verification',
@@ -113,7 +121,7 @@ export const NAV_ITEMS: NavEntry[] = [
     summary: '3D cubic cavity, STL sphere drag, and 25 deg slant Ahmed body with 3D viewers',
   },
   {
-    chapter: '13',
+    chapter: '14',
     path: '/benchmarks-compressible',
     label: '3D Compressible Benchmarks & Scorecard',
     group: 'Benchmarks & Verification',
