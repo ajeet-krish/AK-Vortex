@@ -17,7 +17,9 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
 
-Q_INF_PA = 0.5 * 1.225 * (55.6 ** 2)  # 200 km/h sea-level dynamic pressure (1893.5305 Pa)
+Q_INF_PA = 0.5 * 1.225 * (55.6 ** 2)  # default 200 km/h sea-level dynamic pressure
+SPEED_MPS_DEFAULT = 55.6
+RHO_AIR = 1.225
 X_SHIFT_M = 0.60  # LBM tunnel shift (+0.60 m)
 
 
@@ -134,7 +136,9 @@ def map_cfd_to_fea(
     out_csv: Path,
     out_audit: Path,
     fail_on_gate: bool = True,
+    speed_mps: float = SPEED_MPS_DEFAULT,
 ) -> dict:
+    q_inf_pa = 0.5 * RHO_AIR * (speed_mps ** 2)
     surf = json.loads(surface_cp_json.read_text())
     samples = surf["samples"]
 
@@ -145,7 +149,7 @@ def map_cfd_to_fea(
         [[s["nx"], s["ny"], s["nz"]] for s in samples], dtype=np.float64
     )
     cfd_area = np.array([s["area"] for s in samples], dtype=np.float64)
-    cfd_p = np.array([s["cp"] * Q_INF_PA for s in samples], dtype=np.float64)
+    cfd_p = np.array([s["cp"] * q_inf_pa for s in samples], dtype=np.float64)
 
     # Raw CFD half-span forces (F = -p * n * A)
     fx_cfd = float(np.sum(-cfd_p * cfd_nrm[:, 0] * cfd_area))
@@ -208,7 +212,8 @@ def map_cfd_to_fea(
         "msh_path": str(msh_path),
         "cfd_samples": len(samples),
         "fea_wetted_faces": len(wetted),
-        "q_inf_pa": Q_INF_PA,
+        "q_inf_pa": q_inf_pa,
+        "speed_mps": speed_mps,
         "half_span_cfd_fx_N": fx_cfd,
         "half_span_cfd_fy_N": fy_cfd,
         "half_span_cfd_fz_N": fz_cfd,
@@ -239,6 +244,7 @@ def main() -> None:
     parser.add_argument("--out-csv", type=Path, required=True)
     parser.add_argument("--out-audit", type=Path, required=True)
     parser.add_argument("--allow-over-2pct", action="store_true")
+    parser.add_argument("--speed-mps", type=float, default=SPEED_MPS_DEFAULT)
     args = parser.parse_args()
 
     map_cfd_to_fea(
@@ -247,6 +253,7 @@ def main() -> None:
         args.out_csv,
         args.out_audit,
         fail_on_gate=not args.allow_over_2pct,
+        speed_mps=args.speed_mps,
     )
 
 

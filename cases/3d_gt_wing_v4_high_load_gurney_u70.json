@@ -1,0 +1,65 @@
+{
+  "id": "3d_gt_wing_v4_high_load_gurney_u70",
+  "name": "3D GT Swan-Neck Wing V4 High Load Gurney 70 m/s (Re 50k)",
+  "dimension": "D3",
+  "backend": "GpuLbm",
+  "grid": {
+    "nx": 352,
+    "ny": 176,
+    "nz": 144,
+    "lx": 2.2,
+    "ly": 1.1,
+    "lz": 0.9
+  },
+  "fluid": {
+    "reynolds": 50000.0,
+    "mach": 0.05,
+    "gamma": 1.4,
+    "t_ref": 300.0,
+    "u_inflow": 0.07553956834532374
+  },
+  "geometry": [
+    {
+      "id": "geo-gt-wing-v4_high_load_gurney-u70",
+      "name": "GT Wing V4 High Load Gurney Half-Span 70 m/s",
+      "visible": true,
+      "kind": {
+        "MeshFile": {
+          "path": "cad/gt_wing_v4_high_load_gurney_half.stl",
+          "format": "Stl"
+        }
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "bc-inlet",
+      "name": "West Inlet",
+      "target_patch": "west",
+      "kind": {
+        "VelocityInlet": {
+          "velocity": [
+            0.07553956834532374,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "bc-outlet",
+      "name": "East Outlet",
+      "target_patch": "east",
+      "kind": {
+        "PressureOutlet": {
+          "p_gauge": 0.0
+        }
+      }
+    }
+  ],
+  "wall_treatment": "FreeSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": 0.26,
+  "min_tau": 0.50002,
+  "omega_max": 1.99995
+}
