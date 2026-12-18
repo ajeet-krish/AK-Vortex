@@ -1,0 +1,66 @@
+{
+  "id": "3d_gt_wing_v4_high_load_gurney_yaw5_protocolA",
+  "name": "GT Wing V4 High-Load Gurney Full-Span 5 deg Yaw Protocol A Re=2e5 (coarse baseline 6.25 mm)",
+  "dimension": "D3",
+  "backend": "GpuLbm",
+  "grid": {
+    "nx": 352,
+    "ny": 352,
+    "nz": 144,
+    "lx": 2.2,
+    "ly": 2.2,
+    "lz": 0.9
+  },
+  "fluid": {
+    "reynolds": 200000.0,
+    "mach": 0.05,
+    "gamma": 1.4,
+    "t_ref": 300.0,
+    "u_inflow": 0.12
+  },
+  "geometry": [
+    {
+      "id": "geo-v4-yaw-protoA",
+      "name": "GT Wing V4 Yaw Protocol A",
+      "visible": true,
+      "kind": {
+        "MeshFile": {
+          "path": "cad/gt_wing_v4_high_load_gurney_full_yaw5.stl",
+          "format": "Stl"
+        }
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "bc-inlet",
+      "name": "West Inlet",
+      "target_patch": "west",
+      "kind": {
+        "VelocityInlet": {
+          "velocity": [
+            0.12,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "bc-outlet",
+      "name": "East Outlet",
+      "target_patch": "east",
+      "kind": {
+        "PressureOutlet": {
+          "p_gauge": 0.0
+        }
+      }
+    }
+  ],
+  "wall_treatment": "FreeSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": 0.26,
+  "min_tau": 0.50002,
+  "omega_max": 1.99995,
+  "trt": true
+}

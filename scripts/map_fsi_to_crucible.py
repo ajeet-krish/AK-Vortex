@@ -42,8 +42,10 @@ def parse_msh4_wetted_faces(msh_path: Path):
                 b_hdr = lines[i].split()
                 n_in_block = int(b_hdr[3])
                 i += 1
-                tags = [int(lines[i + k].strip()) for k in range(n_in_block)]
-                i += n_in_block
+                tags = []
+                while len(tags) < n_in_block:
+                    tags.extend(int(x) for x in lines[i].split())
+                    i += 1
                 for k in range(n_in_block):
                     xyz = lines[i + k].split()
                     nodes[tags[k]] = np.array(
@@ -68,11 +70,12 @@ def parse_msh4_wetted_faces(msh_path: Path):
         i += 1
 
     # Tet10 face local node indices: 3 corners + 3 mid-edges (Gmsh / Crucible T6 convention)
+    # Gmsh Tet10 ordering: 4=(0,1), 5=(1,2), 6=(0,2), 7=(0,3), 8=(2,3), 9=(1,3)
     tet_face_idx = [
         (0, 2, 1, 6, 5, 4),
-        (0, 1, 3, 4, 8, 7),
-        (1, 2, 3, 5, 9, 8),
-        (2, 0, 3, 6, 7, 9),
+        (0, 1, 3, 4, 9, 7),
+        (1, 2, 3, 5, 8, 9),
+        (2, 0, 3, 6, 7, 8),
     ]
 
     face_counts = Counter()

@@ -1,0 +1,66 @@
+{
+  "id": "3d_gt_wing_v1_swept_baseline_protocolA",
+  "name": "GT Wing V1 Swept Baseline Protocol A Re=2e5 u=0.12 (coarse baseline 6.25 mm)",
+  "dimension": "D3",
+  "backend": "GpuLbm",
+  "grid": {
+    "nx": 352,
+    "ny": 176,
+    "nz": 144,
+    "lx": 2.2,
+    "ly": 1.1,
+    "lz": 0.9
+  },
+  "fluid": {
+    "reynolds": 200000.0,
+    "mach": 0.05,
+    "gamma": 1.4,
+    "t_ref": 300.0,
+    "u_inflow": 0.12
+  },
+  "geometry": [
+    {
+      "id": "geo-v1_swept_baseline-protoA",
+      "name": "GT Wing V1 Swept Baseline Protocol A",
+      "visible": true,
+      "kind": {
+        "MeshFile": {
+          "path": "cad/gt_wing_v1_swept_baseline_half.stl",
+          "format": "Stl"
+        }
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "bc-inlet",
+      "name": "West Inlet",
+      "target_patch": "west",
+      "kind": {
+        "VelocityInlet": {
+          "velocity": [
+            0.12,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "bc-outlet",
+      "name": "East Outlet",
+      "target_patch": "east",
+      "kind": {
+        "PressureOutlet": {
+          "p_gauge": 0.0
+        }
+      }
+    }
+  ],
+  "wall_treatment": "FreeSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": 0.26,
+  "min_tau": 0.50002,
+  "omega_max": 1.99995,
+  "trt": true
+}

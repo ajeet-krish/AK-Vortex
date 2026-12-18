@@ -435,44 +435,57 @@ impl GpuLbmSolver3D {
         let wg_y = self.config.ny.div_ceil(4);
         let wg_z = self.config.nz.div_ceil(4);
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("lbm3d-step-encoder"),
-            });
-
-        for _ in 0..n_steps {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("lbm3d-pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            if self.ping {
-                pass.set_bind_group(0, &self.bind_group_a_to_b, &[]);
-            } else {
-                pass.set_bind_group(0, &self.bind_group_b_to_a, &[]);
-            }
-            pass.dispatch_workgroups(wg_x, wg_y, wg_z);
-            drop(pass);
-            if let Some(th) = self.thermal.as_mut() {
-                let mut tpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("thermal3d-pass"),
+        let n_cells = (self.config.nx as usize) * (self.config.ny as usize) * (self.config.nz as usize);
+        let max_passes: u32 = if n_cells > 20_000_000 { 40 } else if n_cells > 10_000_000 { 120 } else { n_steps.max(1) };
+        let mut remaining_passes = n_steps;
+        while remaining_passes > 0 {
+            let batch_passes = remaining_passes.min(max_passes);
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("lbm3d-step-encoder"),
+                });
+            for _ in 0..batch_passes {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("lbm3d-pass"),
                     timestamp_writes: None,
                 });
-                tpass.set_pipeline(&th.pipeline);
-                if th.g_ping {
-                    tpass.set_bind_group(0, &th.bg_a_to_b, &[]);
+                pass.set_pipeline(&self.pipeline);
+                if self.ping {
+                    pass.set_bind_group(0, &self.bind_group_a_to_b, &[]);
                 } else {
-                    tpass.set_bind_group(0, &th.bg_b_to_a, &[]);
+                    pass.set_bind_group(0, &self.bind_group_b_to_a, &[]);
                 }
-                tpass.dispatch_workgroups(wg_x, wg_y, wg_z);
-                th.g_ping = !th.g_ping;
+                pass.dispatch_workgroups(wg_x, wg_y, wg_z);
+                drop(pass);
+                if let Some(th) = self.thermal.as_mut() {
+                    let mut tpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("thermal3d-pass"),
+                        timestamp_writes: None,
+                    });
+                    tpass.set_pipeline(&th.pipeline);
+                    if th.g_ping {
+                        tpass.set_bind_group(0, &th.bg_a_to_b, &[]);
+                    } else {
+                        tpass.set_bind_group(0, &th.bg_b_to_a, &[]);
+                    }
+                    tpass.dispatch_workgroups(wg_x, wg_y, wg_z);
+                    th.g_ping = !th.g_ping;
+                }
+                self.ping = !self.ping;
+                self.step += 1;
             }
-            self.ping = !self.ping;
-            self.step += 1;
+            self.queue.submit(Some(encoder.finish()));
+            self.device.poll(wgpu::Maintain::Wait);
+            remaining_passes -= batch_passes;
         }
 
         let macro_bytes = (self.last_macro.len() * std::mem::size_of::<[f32; 4]>()) as u64;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lbm3d-read-encoder"),
+            });
         encoder.copy_buffer_to_buffer(&self.macro_buffer, 0, &self.staging_buffer, 0, macro_bytes);
         self.queue.submit(Some(encoder.finish()));
 
