@@ -4,8 +4,8 @@ use vortex_ir::{
 };
 
 use crate::lattice3d::NUM_DIRS_3D;
-use crate::voxelizer::{compute_bouzidi_q, compute_mask_metrics, voxelize_stl_triangles};
 use crate::thermal::ThermalConfig3D;
+use crate::voxelizer::{compute_bouzidi_q, compute_mask_metrics, voxelize_stl_triangles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseMode3D {
@@ -38,9 +38,10 @@ pub struct LbmConfig3D {
     pub thermal: Option<ThermalConfig3D>,
 }
 
-
 fn fill_internal_cavities(solid: &mut [u8], nx: u32, ny: u32, nz: u32) {
-    let nx = nx as usize; let ny = ny as usize; let nz = nz as usize;
+    let nx = nx as usize;
+    let ny = ny as usize;
+    let nz = nz as usize;
     let n = nx * ny * nz;
     let mut vis = vec![0u8; n];
     let mut q: VecDeque<usize> = VecDeque::new();
@@ -50,27 +51,64 @@ fn fill_internal_cavities(solid: &mut [u8], nx: u32, ny: u32, nz: u32) {
             q.push_back(idx);
         }
     };
-    for z in 0..nz { for y in 0..ny { for &x in &[0usize, nx-1] {
-        let idx=(z*ny+y)*nx+x; push(idx, solid, &mut vis, &mut q);
-    }}}
-    for z in 0..nz { for x in 0..nx { for &y in &[0usize, ny-1] {
-        let idx=(z*ny+y)*nx+x; push(idx, solid, &mut vis, &mut q);
-    }}}
-    for y in 0..ny { for x in 0..nx { for &z in &[0usize, nz-1] {
-        let idx=(z*ny+y)*nx+x; push(idx, solid, &mut vis, &mut q);
-    }}}
+    for z in 0..nz {
+        for y in 0..ny {
+            for &x in &[0usize, nx - 1] {
+                let idx = (z * ny + y) * nx + x;
+                push(idx, solid, &mut vis, &mut q);
+            }
+        }
+    }
+    for z in 0..nz {
+        for x in 0..nx {
+            for &y in &[0usize, ny - 1] {
+                let idx = (z * ny + y) * nx + x;
+                push(idx, solid, &mut vis, &mut q);
+            }
+        }
+    }
+    for y in 0..ny {
+        for x in 0..nx {
+            for &z in &[0usize, nz - 1] {
+                let idx = (z * ny + y) * nx + x;
+                push(idx, solid, &mut vis, &mut q);
+            }
+        }
+    }
     while let Some(idx) = q.pop_front() {
-        let x = idx % nx; let t = idx / nx; let y = t % ny; let z = t / ny;
-        if x > 0 { push(idx-1, solid, &mut vis, &mut q); }
-        if x + 1 < nx { push(idx+1, solid, &mut vis, &mut q); }
-        if y > 0 { push(idx-nx, solid, &mut vis, &mut q); }
-        if y + 1 < ny { push(idx+nx, solid, &mut vis, &mut q); }
-        if z > 0 { push(idx-nx*ny, solid, &mut vis, &mut q); }
-        if z + 1 < nz { push(idx+nx*ny, solid, &mut vis, &mut q); }
+        let x = idx % nx;
+        let t = idx / nx;
+        let y = t % ny;
+        let z = t / ny;
+        if x > 0 {
+            push(idx - 1, solid, &mut vis, &mut q);
+        }
+        if x + 1 < nx {
+            push(idx + 1, solid, &mut vis, &mut q);
+        }
+        if y > 0 {
+            push(idx - nx, solid, &mut vis, &mut q);
+        }
+        if y + 1 < ny {
+            push(idx + nx, solid, &mut vis, &mut q);
+        }
+        if z > 0 {
+            push(idx - nx * ny, solid, &mut vis, &mut q);
+        }
+        if z + 1 < nz {
+            push(idx + nx * ny, solid, &mut vis, &mut q);
+        }
     }
     let mut filled = 0usize;
-    for i in 0..n { if solid[i] == 0 && vis[i] == 0 { solid[i] = 1; filled += 1; } }
-    if filled > 0 { eprintln!("Filled {filled} enclosed internal fluid cells as solid"); }
+    for i in 0..n {
+        if solid[i] == 0 && vis[i] == 0 {
+            solid[i] = 1;
+            filled += 1;
+        }
+    }
+    if filled > 0 {
+        eprintln!("Filled {filled} enclosed internal fluid cells as solid");
+    }
 }
 
 impl LbmConfig3D {
@@ -101,6 +139,9 @@ impl LbmConfig3D {
         let mut char_length = (ny as f32) * 0.25;
         let mut ref_area = (ny as f32) * (nz as f32) * 0.1;
         let mut bouzidi_q = vec![-1.0f32; NUM_DIRS_3D * n_cells];
+        let mut geom_z_min = f64::INFINITY;
+        let mut geom_z_max = f64::NEG_INFINITY;
+        let mut mesh_origin = (0.0f64, 0.0f64);
 
         for ent in &case.geometry {
             if !ent.visible {
@@ -184,6 +225,19 @@ impl LbmConfig3D {
                                     })
                                 })
                                 .collect();
+                            if mesh_origin == (0.0, 0.0) {
+                                mesh_origin = (ox, oy);
+                            }
+                            for tri in &triangles {
+                                for p in tri {
+                                    if p.z < geom_z_min {
+                                        geom_z_min = p.z;
+                                    }
+                                    if p.z > geom_z_max {
+                                        geom_z_max = p.z;
+                                    }
+                                }
+                            }
                             let mut stl_mask = vec![0u8; n_cells];
                             voxelize_stl_triangles(
                                 &triangles,
@@ -225,16 +279,8 @@ impl LbmConfig3D {
                                 char_length = cl;
                                 ref_area = area;
                             }
-                            bouzidi_q = compute_bouzidi_q(
-                                &triangles,
-                                &solid_mask,
-                                nx,
-                                ny,
-                                nz,
-                                lx,
-                                ly,
-                                lz,
-                            );
+                            bouzidi_q =
+                                compute_bouzidi_q(&triangles, &solid_mask, nx, ny, nz, lx, ly, lz);
                         }
                     }
                 }
@@ -242,7 +288,28 @@ impl LbmConfig3D {
             }
         }
 
-        if case.thermal.is_some() {
+        if let Some(cap_r) = case.thermal.as_ref().and_then(|t| t.cap_solid_radius_m) {
+            let (ox, oy) = mesh_origin;
+            let nx_u = nx as usize;
+            let ny_u = ny as usize;
+            let nz_u = nz as usize;
+            let r2_cap = cap_r * cap_r;
+            for z in 0..nz_u {
+                let pz = ((z as f64) + 0.5) * dz;
+                if pz < geom_z_min - 1e-6 || pz > geom_z_max + 1e-6 {
+                    continue;
+                }
+                for y in 0..ny_u {
+                    let dy_c = ((y as f64) + 0.5) * dy - oy;
+                    let dy2 = dy_c * dy_c;
+                    for x in 0..nx_u {
+                        let dx_c = ((x as f64) + 0.5) * dx - ox;
+                        if dx_c * dx_c + dy2 < r2_cap {
+                            solid_mask[(z * ny_u + y) * nx_u + x] = 1;
+                        }
+                    }
+                }
+            }
             fill_internal_cavities(&mut solid_mask, nx, ny, nz);
         }
         if mode == CaseMode3D::LidCavity {
@@ -260,7 +327,9 @@ impl LbmConfig3D {
         let min_tau = case.min_tau.unwrap_or(0.515).clamp(0.5005, 0.9);
         let tau = (0.5 + 3.0 * nu).max(min_tau);
         let use_les = !case.disable_les && tau < 0.55;
-        let omega_max = case.omega_max.unwrap_or(if min_tau < 0.515 { 1.995 } else { 1.98 });
+        let omega_max = case
+            .omega_max
+            .unwrap_or(if min_tau < 0.515 { 1.995 } else { 1.98 });
 
         let thermal = if case.thermal.is_some() {
             ThermalConfig3D::from_case(case, tau, u_inflow, char_length).ok()
@@ -285,7 +354,10 @@ impl LbmConfig3D {
             open_sides: if case.internal_flow {
                 false
             } else {
-                case.thermal.as_ref().and_then(|t| t.flow_open_sides).unwrap_or(true)
+                case.thermal
+                    .as_ref()
+                    .and_then(|t| t.flow_open_sides)
+                    .unwrap_or(true)
             },
             quarter_symmetry: case.quarter_symmetry,
             internal_flow: case.internal_flow,

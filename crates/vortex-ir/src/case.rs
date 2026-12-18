@@ -133,6 +133,11 @@ pub struct ThermalParams {
     /// Optional 3D side boundary mode: true = open far-field, false = free-slip walls.
     #[serde(default)]
     pub flow_open_sides: Option<bool>,
+    /// Optional solid-interior cap radius in metres for 3D external assemblies:
+    /// all cells within this radius of the first mesh origin, across the STL z extent,
+    /// are forced solid so no fluid can circulate inside a hollow housing.
+    #[serde(default)]
+    pub cap_solid_radius_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -654,7 +659,10 @@ mod tests {
         assert_eq!(safe_case_token("a/b\\c"), "a_b_c");
         assert_eq!(safe_case_token(".."), "case");
         assert_eq!(safe_case_token("///"), "case");
-        assert_eq!(safe_case_token("_leading_and_trailing_"), "leading_and_trailing");
+        assert_eq!(
+            safe_case_token("_leading_and_trailing_"),
+            "leading_and_trailing"
+        );
         assert_eq!(safe_case_token(""), "case");
     }
 
