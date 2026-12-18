@@ -123,7 +123,7 @@ impl GpuLbmSolver3D {
             tau: config.tau,
             use_les: if config.use_les { 1 } else { 0 },
             cs_smagorinsky: config.cs_smagorinsky,
-            free_slip_sides: if config.free_slip_sides { 1 } else { 0 },
+            free_slip_sides: if config.quarter_symmetry { 3 } else if config.open_sides { 2 } else if config.free_slip_sides { 1 } else { 0 },
             internal_flow: if config.internal_flow { 1 } else { 0 },
             omega_max: config.omega_max,
             trt: if config.trt { 1 } else { 0 },
@@ -328,7 +328,7 @@ impl GpuLbmSolver3D {
             let tp = ThermalParams3D {
                 nx: tc.nx, ny: tc.ny, nz: tc.nz,
                 wall_fixed: tc.wall_fixed as u32, forced_inlet: 1,
-                _pad0: 0, _pad1: 0, _pad2: 0,
+                _pad0: if config.open_sides { 1 } else { 0 }, _pad1: 0, _pad2: 0,
                 tau_t: tc.tau_t, u_inflow: tc.u_inflow,
                 theta_wall: tc.theta_wall, theta_inlet: tc.theta_inlet,
             };
@@ -514,7 +514,7 @@ impl GpuLbmSolver3D {
             0.0
         };
 
-        let (cd, cl) = if self.config.mode == CaseMode3D::ExternalFlow {
+        let (cd, cl) = if self.config.mode == CaseMode3D::ExternalFlow && self.config.thermal.is_none() {
             let snap = self.snapshot_3d();
             let surf = crate::surface3d::extract_surface_3d(
                 &snap,

@@ -7,6 +7,7 @@ pub mod gpu_solver;
 pub mod gpu_solver_3d;
 pub mod lattice;
 pub mod lattice3d;
+pub mod steady;
 pub mod surface3d;
 pub mod voxelizer;
 

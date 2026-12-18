@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use vortex_ir::{
     parse_stl_bytes, BoundaryKind, CaseDocument, GeometryKind, MeshFormat, WallTreatment,
 };
@@ -28,11 +29,48 @@ pub struct LbmConfig3D {
     pub char_length: f32,
     pub ref_area: f32,
     pub free_slip_sides: bool,
+    pub open_sides: bool,
+    pub quarter_symmetry: bool,
     pub internal_flow: bool,
     pub initial_rest: bool,
     pub omega_max: f32,
     pub trt: bool,
     pub thermal: Option<ThermalConfig3D>,
+}
+
+
+fn fill_internal_cavities(solid: &mut [u8], nx: u32, ny: u32, nz: u32) {
+    let nx = nx as usize; let ny = ny as usize; let nz = nz as usize;
+    let n = nx * ny * nz;
+    let mut vis = vec![0u8; n];
+    let mut q: VecDeque<usize> = VecDeque::new();
+    let mut push = |idx: usize, solid: &[u8], vis: &mut Vec<u8>, q: &mut VecDeque<usize>| {
+        if solid[idx] == 0 && vis[idx] == 0 {
+            vis[idx] = 1;
+            q.push_back(idx);
+        }
+    };
+    for z in 0..nz { for y in 0..ny { for &x in &[0usize, nx-1] {
+        let idx=(z*ny+y)*nx+x; push(idx, solid, &mut vis, &mut q);
+    }}}
+    for z in 0..nz { for x in 0..nx { for &y in &[0usize, ny-1] {
+        let idx=(z*ny+y)*nx+x; push(idx, solid, &mut vis, &mut q);
+    }}}
+    for y in 0..ny { for x in 0..nx { for &z in &[0usize, nz-1] {
+        let idx=(z*ny+y)*nx+x; push(idx, solid, &mut vis, &mut q);
+    }}}
+    while let Some(idx) = q.pop_front() {
+        let x = idx % nx; let t = idx / nx; let y = t % ny; let z = t / ny;
+        if x > 0 { push(idx-1, solid, &mut vis, &mut q); }
+        if x + 1 < nx { push(idx+1, solid, &mut vis, &mut q); }
+        if y > 0 { push(idx-nx, solid, &mut vis, &mut q); }
+        if y + 1 < ny { push(idx+nx, solid, &mut vis, &mut q); }
+        if z > 0 { push(idx-nx*ny, solid, &mut vis, &mut q); }
+        if z + 1 < nz { push(idx+nx*ny, solid, &mut vis, &mut q); }
+    }
+    let mut filled = 0usize;
+    for i in 0..n { if solid[i] == 0 && vis[i] == 0 { solid[i] = 1; filled += 1; } }
+    if filled > 0 { eprintln!("Filled {filled} enclosed internal fluid cells as solid"); }
 }
 
 impl LbmConfig3D {
@@ -204,6 +242,9 @@ impl LbmConfig3D {
             }
         }
 
+        if case.thermal.is_some() {
+            fill_internal_cavities(&mut solid_mask, nx, ny, nz);
+        }
         if mode == CaseMode3D::LidCavity {
             char_length = (ny.saturating_sub(2) as f32).max(8.0);
             ref_area = (nx as f32) * (nz as f32);
@@ -218,7 +259,7 @@ impl LbmConfig3D {
         let nu = u_inflow * char_length / re;
         let min_tau = case.min_tau.unwrap_or(0.515).clamp(0.5005, 0.9);
         let tau = (0.5 + 3.0 * nu).max(min_tau);
-        let use_les = tau < 0.55;
+        let use_les = !case.disable_les && tau < 0.55;
         let omega_max = case.omega_max.unwrap_or(if min_tau < 0.515 { 1.995 } else { 1.98 });
 
         let thermal = if case.thermal.is_some() {
@@ -241,6 +282,12 @@ impl LbmConfig3D {
             char_length,
             ref_area,
             free_slip_sides: case.wall_treatment == WallTreatment::FreeSlip,
+            open_sides: if case.internal_flow {
+                false
+            } else {
+                case.thermal.as_ref().and_then(|t| t.flow_open_sides).unwrap_or(true)
+            },
+            quarter_symmetry: case.quarter_symmetry,
             internal_flow: case.internal_flow,
             initial_rest: case.initial_rest,
             omega_max,

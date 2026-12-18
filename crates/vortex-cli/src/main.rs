@@ -49,6 +49,9 @@ enum Command {
         config_path: PathBuf,
         out_dir: Option<PathBuf>,
     },
+    Steady {
+        config_path: PathBuf,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +71,8 @@ struct RunMeta {
     cl: f32,
     diverged: bool,
     elapsed_ms: u128,
+    flux_history: Vec<serde_json::Value>,
+    force_history: Vec<serde_json::Value>,
 }
 
 fn print_help() {
@@ -249,6 +254,15 @@ where
                 prefer_gpu,
                 out_dir,
             })
+        }
+        "steady" => {
+            let config_path = iter
+                .next()
+                .ok_or_else(|| "missing <config.json> for steady".to_string())?;
+            if let Some(extra) = iter.next() {
+                return Err(format!("unexpected argument for steady: {extra}"));
+            }
+            Ok(Command::Steady { config_path: PathBuf::from(config_path) })
         }
         "cht" => {
             let config_path = iter
@@ -504,6 +518,9 @@ fn cmd_run(
     let chunk_size: u32 = 250;
     let mut remaining = steps;
     let mut last_tel = SolverTelemetry::default();
+    let mut flux_history: Vec<serde_json::Value> = Vec::new();
+    let mut force_history: Vec<serde_json::Value> = Vec::new();
+    let mut flux_q_prev: Option<f64> = None;
     let backend: String;
 
     match case.dimension {
@@ -598,29 +615,88 @@ fn cmd_run(
         Dimension::D3 => {
             let mut engine = LbmEngine3D::from_case(&case, prefer_gpu);
             backend = engine.backend_label().to_string();
-            let mut acc: Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)> = None;
+            let mut acc: Option<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)> = None;
             let mut samples: u64 = 0;
             while remaining > 0 {
                 let batch = remaining.min(chunk_size);
                 last_tel = engine.step(batch);
                 remaining -= batch;
+                if case.thermal.is_some() && !last_tel.diverged {
+                    let tpar = case.thermal.as_ref().unwrap();
+                    let dTref = (tpar.wall_temp - tpar.ambient_temp).abs();
+                    let theta_wall = ((tpar.wall_temp - tpar.ambient_temp) / dTref) as f32;
+                    let dx_m = { let cfg = engine.config(); case.grid.lx / cfg.nx as f64 };
+                    if let Some(th) = engine.snapshot_temperature() {
+                        let cfg = engine.config();
+                        let solid = &cfg.solid_mask;
+                        let nx = cfg.nx as usize; let ny = cfg.ny as usize; let nz = cfg.nz as usize;
+                        let mut qsum = 0.0f64;
+                        for z in 1..nz.saturating_sub(1) {
+                            for y in 1..ny.saturating_sub(1) {
+                                let row = (z * ny + y) * nx;
+                                for x in 1..nx.saturating_sub(1) {
+                                    let idx = row + x;
+                                    if solid[idx] != 0 { continue; }
+                                    let cell = th[idx];
+                                    if !cell.is_finite() { continue; }
+                                    let mut nb = 0i32;
+                                    if solid[idx - 1] != 0 { nb += 1; }
+                                    if solid[idx + 1] != 0 { nb += 1; }
+                                    if solid[idx - nx] != 0 { nb += 1; }
+                                    if solid[idx + nx] != 0 { nb += 1; }
+                                    if solid[idx - nx * ny] != 0 { nb += 1; }
+                                    if solid[idx + nx * ny] != 0 { nb += 1; }
+                                    if nb > 0 {
+                                        qsum += (theta_wall - cell) as f64 * nb as f64 / (0.5 * dx_m) * dx_m * dx_m;
+                                    }
+                                }
+                            }
+                        }
+                        let q_w = qsum * 0.0261 * dTref;
+                        flux_history.push(serde_json::json!({
+                            "step": last_tel.step,
+                            "q_surface_proxy_w": q_w,
+                            "drift_pct_vs_prev": flux_q_prev.map(|p| 100.0 * (q_w - p) / p.abs().max(1e-9)).unwrap_or(0.0)
+                        }));
+                        flux_q_prev = Some(q_w);
+                    }
+                }
                 if avg_from > 0 && last_tel.step >= avg_from as u64 && !last_tel.diverged {
                     let s3 = engine.snapshot_3d();
                     let ncur = s3.u.len();
                     if acc.is_none() {
-                        acc = Some((vec![0.0f64; ncur], vec![0.0f64; ncur], vec![0.0f64; ncur],
-                                    vec![0.0f64; ncur], vec![0.0f64; ncur], vec![0.0f64; ncur]));
+                        acc = Some((vec![0.0f32; ncur], vec![0.0f32; ncur], vec![0.0f32; ncur],
+                                    vec![0.0f32; ncur], vec![0.0f32; ncur], vec![0.0f32; ncur]));
                     }
                     let (acc_u, acc_v, acc_w, acc_speed, acc_rho, acc_p) = acc.as_mut().unwrap();
                     for i in 0..ncur {
-                        acc_u[i] += s3.u[i] as f64;
-                        acc_v[i] += s3.v[i] as f64;
-                        acc_w[i] += s3.w[i] as f64;
-                        acc_speed[i] += s3.speed[i] as f64;
-                        acc_rho[i] += s3.rho[i] as f64;
-                        acc_p[i] += s3.pressure[i] as f64;
+                        acc_u[i] += s3.u[i];
+                        acc_v[i] += s3.v[i];
+                        acc_w[i] += s3.w[i];
+                        acc_speed[i] += s3.speed[i];
+                        acc_rho[i] += s3.rho[i];
+                        acc_p[i] += s3.pressure[i];
                     }
                     samples += 1;
+                    // Instantaneous surface force sample for running-mean drift check.
+                    let cfg3d = engine.config();
+                    let cell_area_phys = (case.grid.ly / case.grid.ny as f64)
+                        * (case.grid.lz / case.grid.nz as f64);
+                    let ref_area_phys = (cfg3d.ref_area as f64 * cell_area_phys) as f32;
+                    let surf_s = extract_surface_3d(
+                        &s3,
+                        case.grid.lx,
+                        case.grid.ly,
+                        case.grid.lz,
+                        cfg3d.u_inflow,
+                        ref_area_phys,
+                    );
+                    force_history.push(serde_json::json!({
+                        "step": last_tel.step,
+                        "cd": surf_s.cd,
+                        "cl": surf_s.cl,
+                        "cz": surf_s.cz
+                    }));
                 }
                 if last_tel.diverged {
                     eprintln!(
@@ -635,22 +711,45 @@ fn cmd_run(
             write_snapshot_3d_bin(&target_dir.join("snapshot_3d.bin"), &snap)?;
             if avg_from > 0 && samples > 0 && acc.is_some() {
                 let (acc_u, acc_v, acc_w, acc_speed, acc_rho, acc_p) = acc.unwrap();
-                let inv = 1.0 / samples as f64;
+                let inv = 1.0 / samples as f32;
                 let avg = FieldSnapshot3D {
                     nx: snap.nx,
                     ny: snap.ny,
                     nz: snap.nz,
                     step: snap.step,
-                    u: acc_u.iter().map(|&x| (x * inv) as f32).collect(),
-                    v: acc_v.iter().map(|&x| (x * inv) as f32).collect(),
-                    w: acc_w.iter().map(|&x| (x * inv) as f32).collect(),
-                    speed: acc_speed.iter().map(|&x| (x * inv) as f32).collect(),
-                    rho: acc_rho.iter().map(|&x| (x * inv) as f32).collect(),
-                    pressure: acc_p.iter().map(|&x| (x * inv) as f32).collect(),
+                    u: acc_u.iter().map(|&x| x * inv).collect(),
+                    v: acc_v.iter().map(|&x| x * inv).collect(),
+                    w: acc_w.iter().map(|&x| x * inv).collect(),
+                    speed: acc_speed.iter().map(|&x| x * inv).collect(),
+                    rho: acc_rho.iter().map(|&x| x * inv).collect(),
+                    pressure: acc_p.iter().map(|&x| x * inv).collect(),
                     solid: snap.solid.clone(),
                 };
                 write_snapshot_3d_bin(&target_dir.join("snapshot_avg_3d.bin"), &avg)?;
+                let cfg3d = engine.config();
+                let cell_area_phys = (case.grid.ly / case.grid.ny as f64)
+                    * (case.grid.lz / case.grid.nz as f64);
+                let ref_area_phys = (cfg3d.ref_area as f64 * cell_area_phys) as f32;
+                let surf_avg = extract_surface_3d(
+                    &avg,
+                    case.grid.lx,
+                    case.grid.ly,
+                    case.grid.lz,
+                    cfg3d.u_inflow,
+                    ref_area_phys,
+                );
+                fs::write(
+                    target_dir.join("surface_cp_avg.json"),
+                    serde_json::to_string(&surf_avg).map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?;
+                fs::write(
+                    target_dir.join("surface_cp_avg.vtk"),
+                    format_surface_vtk_3d(&surf_avg),
+                )
+                .map_err(|e| e.to_string())?;
                 eprintln!("Averaged snapshot written from {} samples (avg_from={})", samples, avg_from);
+                eprintln!("Averaged surface Cp: cd={:.5}, cl={:.5}, cz={:.5}", surf_avg.cd, surf_avg.cl, surf_avg.cz);
             }
             if case.thermal.is_some() {
                 let theta = engine
@@ -720,6 +819,8 @@ fn cmd_run(
         cl: last_tel.cl,
         diverged: last_tel.diverged,
         elapsed_ms,
+        flux_history,
+        force_history,
     };
 
     let meta_path = target_dir.join("meta.json");
@@ -1124,6 +1225,9 @@ fn main() {
         } => vortex_lbm::cht::run_cht(
             config_path.to_string_lossy().as_ref(),
             out_dir.as_ref().map(|p| p.to_string_lossy()).as_deref(),
+        ),
+        Command::Steady { config_path } => vortex_lbm::steady::run_steady(
+            config_path.to_string_lossy().as_ref(),
         ),
     };
 

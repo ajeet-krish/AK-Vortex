@@ -130,6 +130,9 @@ pub struct ThermalParams {
     /// Optional wall boundary mode: "fixed" (default) or "adiabatic".
     #[serde(default)]
     pub wall_bc: Option<String>,
+    /// Optional 3D side boundary mode: true = open far-field, false = free-slip walls.
+    #[serde(default)]
+    pub flow_open_sides: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,6 +168,12 @@ pub struct CaseDocument {
     /// Use two-relaxation-time collision instead of the regularized BGK operator.
     #[serde(default)]
     pub trt: bool,
+    /// Disable Smagorinsky LES even when tau is below 0.55 (fixed molecular viscosity).
+    #[serde(default)]
+    pub disable_les: bool,
+    /// Quarter-sector mirror symmetry: mirror on low y and low z, walls on high sides.
+    #[serde(default)]
+    pub quarter_symmetry: bool,
     /// Optional passive-scalar temperature and Boussinesq buoyancy physics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thermal: Option<ThermalParams>,
@@ -237,6 +246,8 @@ impl CaseDocument {
             min_tau: None,
             omega_max: None,
             trt: false,
+            disable_les: false,
+            quarter_symmetry: false,
             thermal: None,
         }
     }
@@ -287,6 +298,8 @@ impl CaseDocument {
             min_tau: None,
             omega_max: None,
             trt: false,
+            disable_les: false,
+            quarter_symmetry: false,
             thermal: None,
         }
     }
@@ -358,6 +371,8 @@ impl CaseDocument {
             min_tau: None,
             omega_max: None,
             trt: false,
+            disable_les: false,
+            quarter_symmetry: false,
             thermal: None,
         }
     }
@@ -427,6 +442,8 @@ impl CaseDocument {
             min_tau: None,
             omega_max: None,
             trt: false,
+            disable_les: false,
+            quarter_symmetry: false,
             thermal: None,
         }
     }
@@ -507,6 +524,8 @@ impl CaseDocument {
             min_tau: None,
             omega_max: None,
             trt: false,
+            disable_les: false,
+            quarter_symmetry: false,
             thermal: None,
         }
     }
@@ -557,6 +576,8 @@ impl CaseDocument {
             min_tau: None,
             omega_max: None,
             trt: false,
+            disable_les: false,
+            quarter_symmetry: false,
             thermal: None,
         }
     }
@@ -615,6 +636,8 @@ impl CaseDocument {
             min_tau: None,
             omega_max: None,
             trt: false,
+            disable_les: false,
+            quarter_symmetry: false,
             thermal: None,
         }
     }

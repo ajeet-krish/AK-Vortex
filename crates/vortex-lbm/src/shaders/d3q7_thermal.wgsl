@@ -105,8 +105,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let ex = (z * ny + y) * nx + (nx - 2u);
             gpop[i] = g_in[i * n_cells + ex];
         } else {
-            // Adiabatic no-flux side boundaries (impermeable tunnel walls / symmetry plane)
-            gpop[i] = g_in[oi * n_cells + idx];
+            if p._pad0 != 0u && (sy >= i32(ny) || sz < 0 || sz >= i32(nz)) {
+                gpop[i] = geq7(i, p.theta_inlet, p.u_inflow, 0.0, 0.0);
+            } else {
+                // symmetry plane at y = 0 (adiabatic) or closed wall
+                gpop[i] = g_in[oi * n_cells + idx];
+            }
         }
     }
     var th = 0.0;

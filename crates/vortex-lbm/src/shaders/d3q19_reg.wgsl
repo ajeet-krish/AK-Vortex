@@ -183,41 +183,75 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else {
             if sx < 0 {
                 if params.internal_flow != 0u {
+                    let nb = (z * params.ny + y) * params.nx + 1u;
                     var rc = 0.0;
+                    var ux_n = 0.0;
+                    var uy_n = 0.0;
+                    var uz_n = 0.0;
                     for (var k = 0u; k < 19u; k = k + 1u) {
-                        rc = rc + f_in[k * n_cells + idx];
+                        let fk = f_in[k * n_cells + nb];
+                        rc = rc + fk;
+                        ux_n = ux_n + fk * f32(cx3(k));
+                        uy_n = uy_n + fk * f32(cy3(k));
+                        uz_n = uz_n + fk * f32(cz3(k));
                     }
-                    pop[i] = feq3(i, max(rc, 0.5), params.u_inflow, 0.0, 0.0);
+                    let inv_c = select(1.0, 1.0 / rc, rc > 1e-6);
+                    ux_n = ux_n * inv_c; uy_n = uy_n * inv_c; uz_n = uz_n * inv_c;
+                    let fneq_nb = f_in[i * n_cells + nb] - feq3(i, rc, ux_n, uy_n, uz_n);
+                    pop[i] = feq3(i, rc, params.u_inflow, 0.0, 0.0) + fneq_nb;
                 } else {
                     pop[i] = feq3(i, 1.0, params.u_inflow, 0.0, 0.0);
                 }
             } else if sx >= i32(params.nx) {
                 if params.internal_flow != 0u {
+                    let nb = (z * params.ny + y) * params.nx + (params.nx - 2u);
                     var rc = 0.0;
                     var ux_c = 0.0;
                     var uy_c = 0.0;
                     var uz_c = 0.0;
                     for (var k = 0u; k < 19u; k = k + 1u) {
-                        let fk = f_in[k * n_cells + idx];
+                        let fk = f_in[k * n_cells + nb];
                         rc = rc + fk;
                         ux_c = ux_c + fk * f32(cx3(k));
                         uy_c = uy_c + fk * f32(cy3(k));
                         uz_c = uz_c + fk * f32(cz3(k));
                     }
                     let inv_c = select(1.0, 1.0 / rc, rc > 1e-6);
-                    pop[i] = feq3(i, 1.0, ux_c * inv_c, uy_c * inv_c, uz_c * inv_c);
+                    ux_c = ux_c * inv_c; uy_c = uy_c * inv_c; uz_c = uz_c * inv_c;
+                    let fneq_nb = f_in[i * n_cells + nb] - feq3(i, rc, ux_c, uy_c, uz_c);
+                    pop[i] = feq3(i, 1.0, ux_c, uy_c, uz_c) + fneq_nb;
                 } else {
                     let ex_idx = (z * params.ny + y) * params.nx + (params.nx - 2u);
                     pop[i] = f_in[i * n_cells + ex_idx];
                 }
             } else if sy < 0 || sy >= i32(params.ny) {
-                if params.free_slip_sides != 0u {
+                if params.free_slip_sides == 3u {
+                    if sy < 0 {
+                        pop[i] = f_in[reflect_y3(i) * n_cells + idx];
+                    } else {
+                        pop[i] = f_in[opp3(i) * n_cells + idx];
+                    }
+                } else if params.free_slip_sides == 2u {
+                    if sy < 0 {
+                        pop[i] = f_in[reflect_y3(i) * n_cells + idx];
+                    } else {
+                        pop[i] = feq3(i, 1.0, params.u_inflow, 0.0, 0.0);
+                    }
+                } else if params.free_slip_sides != 0u {
                     pop[i] = f_in[reflect_y3(i) * n_cells + idx];
                 } else {
                     pop[i] = f_in[opp3(i) * n_cells + idx];
                 }
             } else if sz < 0 || sz >= i32(params.nz) {
-                if params.free_slip_sides != 0u {
+                if params.free_slip_sides == 3u {
+                    if sz < 0 {
+                        pop[i] = f_in[reflect_z3(i) * n_cells + idx];
+                    } else {
+                        pop[i] = f_in[opp3(i) * n_cells + idx];
+                    }
+                } else if params.free_slip_sides == 2u {
+                    pop[i] = feq3(i, 1.0, params.u_inflow, 0.0, 0.0);
+                } else if params.free_slip_sides != 0u {
                     pop[i] = f_in[reflect_z3(i) * n_cells + idx];
                 } else {
                     pop[i] = f_in[opp3(i) * n_cells + idx];
@@ -310,7 +344,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let one_minus_omega = 1.0 - omega;
 
     if params.trt != 0u {
-        let omega_minus = 1.2;
+        let omega_minus = 8.0 * (2.0 - omega) / (8.0 - omega);
         let one_minus_minus = 1.0 - omega_minus;
         for (var i = 0u; i < 19u; i = i + 1u) {
             let io = opp3(i);
