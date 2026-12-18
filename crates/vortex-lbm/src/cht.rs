@@ -1499,7 +1499,7 @@ pub fn run_cht(config_path: &str, out_override: Option<&str>) -> Result<(), Stri
             eprintln!("[cht] matrix diag [{dmin:.3e}, {dmax:.3e}] zero_diag={zero_diag} offdiag [{cmin:.3e}, {cmax:.3e}] positive_offdiag={pos_off}");
         }
         let t_solve = std::time::Instant::now();
-        let (iters, rel) = gmres_solve(&m, &g_columns, &mut t_prev, 5e-4, 20, 800);
+        let (iters, rel) = gmres_solve(&m, &g_columns, &mut t_prev, 5e-4, 40, 3000);
         eprintln!("[cht] gmres iters={iters} residual={rel:.3e} time_s={:.1}", t_solve.elapsed().as_secs_f64());
         // Diagnostics from model state (theta + T_inlet)
         let t_abs: Vec<f32> = t_prev.iter().map(|&v| v + tin).collect();
