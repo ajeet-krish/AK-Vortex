@@ -37,11 +37,16 @@ enum Command {
         steps: u32,
         prefer_gpu: bool,
         out_dir: Option<PathBuf>,
+        avg_from: u32,
     },
     Thermal {
         case_path: PathBuf,
         steps: u32,
         prefer_gpu: bool,
+        out_dir: Option<PathBuf>,
+    },
+    Cht {
+        config_path: PathBuf,
         out_dir: Option<PathBuf>,
     },
 }
@@ -164,6 +169,7 @@ where
             let mut steps: u32 = 1000;
             let mut prefer_gpu = true;
             let mut out_dir: Option<PathBuf> = None;
+            let mut avg_from: u32 = 0;
 
             while let Some(flag) = iter.next() {
                 match flag.as_str() {
@@ -177,6 +183,14 @@ where
                         if steps == 0 {
                             return Err("--steps must be greater than 0".to_string());
                         }
+                    }
+                    "--avg-from" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--avg-from requires a non-negative integer".to_string())?;
+                        avg_from = val
+                            .parse::<u32>()
+                            .map_err(|_| format!("invalid --avg-from value: {val}"))?;
                     }
                     "--cpu" => prefer_gpu = false,
                     "--gpu" => prefer_gpu = true,
@@ -195,6 +209,7 @@ where
                 steps,
                 prefer_gpu,
                 out_dir,
+                avg_from,
             })
         }
         "thermal" => {
@@ -232,6 +247,27 @@ where
                 case_path: PathBuf::from(case_path),
                 steps,
                 prefer_gpu,
+                out_dir,
+            })
+        }
+        "cht" => {
+            let config_path = iter
+                .next()
+                .ok_or_else(|| "missing <config.json> for cht".to_string())?;
+            let mut out_dir: Option<PathBuf> = None;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--out" => {
+                        let dir = iter
+                            .next()
+                            .ok_or_else(|| "--out requires a directory path".to_string())?;
+                        out_dir = Some(PathBuf::from(dir));
+                    }
+                    other => return Err(format!("unknown flag for cht: {other}")),
+                }
+            }
+            Ok(Command::Cht {
+                config_path: PathBuf::from(config_path),
                 out_dir,
             })
         }
@@ -451,6 +487,7 @@ fn cmd_run(
     steps: u32,
     prefer_gpu: bool,
     out_dir: Option<PathBuf>,
+    avg_from: u32,
 ) -> Result<(), String> {
     let raw = fs::read_to_string(case_path)
         .map_err(|e| format!("failed to read {}: {e}", case_path.display()))?;
@@ -561,10 +598,30 @@ fn cmd_run(
         Dimension::D3 => {
             let mut engine = LbmEngine3D::from_case(&case, prefer_gpu);
             backend = engine.backend_label().to_string();
+            let mut acc: Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)> = None;
+            let mut samples: u64 = 0;
             while remaining > 0 {
                 let batch = remaining.min(chunk_size);
                 last_tel = engine.step(batch);
                 remaining -= batch;
+                if avg_from > 0 && last_tel.step >= avg_from as u64 && !last_tel.diverged {
+                    let s3 = engine.snapshot_3d();
+                    let ncur = s3.u.len();
+                    if acc.is_none() {
+                        acc = Some((vec![0.0f64; ncur], vec![0.0f64; ncur], vec![0.0f64; ncur],
+                                    vec![0.0f64; ncur], vec![0.0f64; ncur], vec![0.0f64; ncur]));
+                    }
+                    let (acc_u, acc_v, acc_w, acc_speed, acc_rho, acc_p) = acc.as_mut().unwrap();
+                    for i in 0..ncur {
+                        acc_u[i] += s3.u[i] as f64;
+                        acc_v[i] += s3.v[i] as f64;
+                        acc_w[i] += s3.w[i] as f64;
+                        acc_speed[i] += s3.speed[i] as f64;
+                        acc_rho[i] += s3.rho[i] as f64;
+                        acc_p[i] += s3.pressure[i] as f64;
+                    }
+                    samples += 1;
+                }
                 if last_tel.diverged {
                     eprintln!(
                         "Warning: 3D solver diverged at step {} (max_speed={:.4e})",
@@ -576,6 +633,25 @@ fn cmd_run(
             let snap = engine.snapshot_3d();
             let n_cells = (snap.nx as usize) * (snap.ny as usize) * (snap.nz as usize);
             write_snapshot_3d_bin(&target_dir.join("snapshot_3d.bin"), &snap)?;
+            if avg_from > 0 && samples > 0 && acc.is_some() {
+                let (acc_u, acc_v, acc_w, acc_speed, acc_rho, acc_p) = acc.unwrap();
+                let inv = 1.0 / samples as f64;
+                let avg = FieldSnapshot3D {
+                    nx: snap.nx,
+                    ny: snap.ny,
+                    nz: snap.nz,
+                    step: snap.step,
+                    u: acc_u.iter().map(|&x| (x * inv) as f32).collect(),
+                    v: acc_v.iter().map(|&x| (x * inv) as f32).collect(),
+                    w: acc_w.iter().map(|&x| (x * inv) as f32).collect(),
+                    speed: acc_speed.iter().map(|&x| (x * inv) as f32).collect(),
+                    rho: acc_rho.iter().map(|&x| (x * inv) as f32).collect(),
+                    pressure: acc_p.iter().map(|&x| (x * inv) as f32).collect(),
+                    solid: snap.solid.clone(),
+                };
+                write_snapshot_3d_bin(&target_dir.join("snapshot_avg_3d.bin"), &avg)?;
+                eprintln!("Averaged snapshot written from {} samples (avg_from={})", samples, avg_from);
+            }
             if case.thermal.is_some() {
                 let theta = engine
                     .snapshot_temperature()
@@ -1034,13 +1110,21 @@ fn main() {
             steps,
             prefer_gpu,
             out_dir,
-        } => cmd_run(&case_path, steps, prefer_gpu, out_dir),
+            avg_from,
+        } => cmd_run(&case_path, steps, prefer_gpu, out_dir, avg_from),
         Command::Thermal {
             case_path,
             steps,
             prefer_gpu,
             out_dir,
         } => cmd_thermal(&case_path, steps, prefer_gpu, out_dir),
+        Command::Cht {
+            config_path,
+            out_dir,
+        } => vortex_lbm::cht::run_cht(
+            config_path.to_string_lossy().as_ref(),
+            out_dir.as_ref().map(|p| p.to_string_lossy()).as_deref(),
+        ),
     };
 
     if let Err(err) = result {
@@ -1097,6 +1181,7 @@ mod tests {
                 steps: 500,
                 prefer_gpu: false,
                 out_dir: Some(PathBuf::from("out_dir")),
+                avg_from: 0,
             }
         );
     }
@@ -1189,6 +1274,7 @@ mod tests {
         assert!(vtk.contains("SCALARS cp float 1"));
     }
 }
+
 
 fn write_thermal_2d_bin(path: &Path, snap: &ThermalSnapshot2D) -> Result<(), String> {
     use std::io::Write;

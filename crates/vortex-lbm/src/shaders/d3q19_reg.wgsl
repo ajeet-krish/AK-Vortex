@@ -8,9 +8,9 @@ struct Params3D {
     use_les: u32,         // 0 = off, 1 = on
     cs_smagorinsky: f32,
     free_slip_sides: u32, // 0 = no-slip, 1 = free-slip
-    _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
+    internal_flow: u32,   // 1 = velocity inlet with free pressure, pressure outlet
+    omega_max: f32,
+    trt: u32,             // 1 = two-relaxation-time collision
 };
 
 @group(0) @binding(0) var<uniform> params: Params3D;
@@ -182,10 +182,34 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         } else {
             if sx < 0 {
-                pop[i] = feq3(i, 1.0, params.u_inflow, 0.0, 0.0);
+                if params.internal_flow != 0u {
+                    var rc = 0.0;
+                    for (var k = 0u; k < 19u; k = k + 1u) {
+                        rc = rc + f_in[k * n_cells + idx];
+                    }
+                    pop[i] = feq3(i, max(rc, 0.5), params.u_inflow, 0.0, 0.0);
+                } else {
+                    pop[i] = feq3(i, 1.0, params.u_inflow, 0.0, 0.0);
+                }
             } else if sx >= i32(params.nx) {
-                let ex_idx = (z * params.ny + y) * params.nx + (params.nx - 2u);
-                pop[i] = f_in[i * n_cells + ex_idx];
+                if params.internal_flow != 0u {
+                    var rc = 0.0;
+                    var ux_c = 0.0;
+                    var uy_c = 0.0;
+                    var uz_c = 0.0;
+                    for (var k = 0u; k < 19u; k = k + 1u) {
+                        let fk = f_in[k * n_cells + idx];
+                        rc = rc + fk;
+                        ux_c = ux_c + fk * f32(cx3(k));
+                        uy_c = uy_c + fk * f32(cy3(k));
+                        uz_c = uz_c + fk * f32(cz3(k));
+                    }
+                    let inv_c = select(1.0, 1.0 / rc, rc > 1e-6);
+                    pop[i] = feq3(i, 1.0, ux_c * inv_c, uy_c * inv_c, uz_c * inv_c);
+                } else {
+                    let ex_idx = (z * params.ny + y) * params.nx + (params.nx - 2u);
+                    pop[i] = f_in[i * n_cells + ex_idx];
+                }
             } else if sy < 0 || sy >= i32(params.ny) {
                 if params.free_slip_sides != 0u {
                     pop[i] = f_in[reflect_y3(i) * n_cells + idx];
@@ -282,21 +306,37 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             )
         );
     }
-    let omega = clamp(1.0 / tau_eff, 0.05, 1.98);
+    let omega = clamp(1.0 / tau_eff, 0.05, params.omega_max);
     let one_minus_omega = 1.0 - omega;
 
-    for (var i = 0u; i < 19u; i = i + 1u) {
-        let cx = f32(cx3(i));
-        let cy = f32(cy3(i));
-        let cz = f32(cz3(i));
-        let f1 = 4.5 * weight3(i) * (
-            (cx * cx - 1.0 / 3.0) * pxx
-                + (cy * cy - 1.0 / 3.0) * pyy
-                + (cz * cz - 1.0 / 3.0) * pzz
-                + 2.0 * cx * cy * pxy
-                + 2.0 * cx * cz * pxz
-                + 2.0 * cy * cz * pyz
-        );
-        f_out[i * n_cells + idx] = eq_arr[i] + one_minus_omega * f1;
+    if params.trt != 0u {
+        let omega_minus = 1.2;
+        let one_minus_minus = 1.0 - omega_minus;
+        for (var i = 0u; i < 19u; i = i + 1u) {
+            let io = opp3(i);
+            let feo = feq3(io, r, ux, uy, uz);
+            let fplus = 0.5 * (pop[i] + pop[io]);
+            let fminus = 0.5 * (pop[i] - pop[io]);
+            let feplus = 0.5 * (eq_arr[i] + feo);
+            let feminus = 0.5 * (eq_arr[i] - feo);
+            f_out[i * n_cells + idx] = eq_arr[i]
+                + one_minus_omega * (fplus - feplus)
+                + one_minus_minus * (fminus - feminus);
+        }
+    } else {
+        for (var i = 0u; i < 19u; i = i + 1u) {
+            let cx = f32(cx3(i));
+            let cy = f32(cy3(i));
+            let cz = f32(cz3(i));
+            let f1 = 4.5 * weight3(i) * (
+                (cx * cx - 1.0 / 3.0) * pxx
+                    + (cy * cy - 1.0 / 3.0) * pyy
+                    + (cz * cz - 1.0 / 3.0) * pzz
+                    + 2.0 * cx * cy * pxy
+                    + 2.0 * cx * cz * pxz
+                    + 2.0 * cy * cz * pyz
+            );
+            f_out[i * n_cells + idx] = eq_arr[i] + one_minus_omega * f1;
+        }
     }
 }

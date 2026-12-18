@@ -37,7 +37,11 @@ impl CpuLbmSolver3D {
         let mut speed = vec![0.0f32; n_cells];
 
         for idx in 0..n_cells {
-            let ux = if config.mode == CaseMode3D::ExternalFlow && config.solid_mask[idx] == 0 {
+            let ux = if config.mode == CaseMode3D::ExternalFlow
+                && !config.initial_rest
+                && !config.internal_flow
+                && config.solid_mask[idx] == 0
+            {
                 config.u_inflow
             } else {
                 0.0
@@ -134,6 +138,8 @@ impl CpuLbmSolver3D {
         let cs = self.config.cs_smagorinsky;
         let is_cavity = self.config.mode == CaseMode3D::LidCavity;
         let free_slip_sides = self.config.free_slip_sides;
+        let omega_max = self.config.omega_max;
+        let internal_flow = self.config.internal_flow;
 
         let f_in = &self.f;
         let solid = &self.config.solid_mask;
@@ -230,10 +236,34 @@ impl CpuLbmSolver3D {
                             }
                         }
                     } else if sx < 0 {
-                        pop[i] = feq3d(i, 1.0, u_in, 0.0, 0.0);
+                        if internal_flow {
+                            let mut rc = 0.0f32;
+                            for k in 0..NUM_DIRS_3D {
+                                rc += f_in[k * n_cells + idx];
+                            }
+                            pop[i] = feq3d(i, rc.max(0.5), u_in, 0.0, 0.0);
+                        } else {
+                            pop[i] = feq3d(i, 1.0, u_in, 0.0, 0.0);
+                        }
                     } else if sx >= nx as i32 {
-                        let ex_idx = (z * ny + y) * nx + (nx - 2);
-                        pop[i] = f_in[i * n_cells + ex_idx];
+                        if internal_flow {
+                            let mut rc = 0.0f32;
+                            let mut ux_c = 0.0f32;
+                            let mut uy_c = 0.0f32;
+                            let mut uz_c = 0.0f32;
+                            for k in 0..NUM_DIRS_3D {
+                                let fk = f_in[k * n_cells + idx];
+                                rc += fk;
+                                ux_c += fk * (CX3[k] as f32);
+                                uy_c += fk * (CY3[k] as f32);
+                                uz_c += fk * (CZ3[k] as f32);
+                            }
+                            let inv = if rc > 1e-6 { 1.0 / rc } else { 1.0 };
+                            pop[i] = feq3d(i, 1.0, ux_c * inv, uy_c * inv, uz_c * inv);
+                        } else {
+                            let ex_idx = (z * ny + y) * nx + (nx - 2);
+                            pop[i] = f_in[i * n_cells + ex_idx];
+                        }
                     } else if sy < 0 || sy >= ny as i32 {
                         if free_slip_sides {
                             pop[i] = f_in[REFLECT_Y3[i] * n_cells + idx];
@@ -345,7 +375,7 @@ impl CpuLbmSolver3D {
                 } else {
                     tau
                 };
-                let omega = (1.0 / tau_eff).clamp(0.05, 1.98);
+                let omega = (1.0 / tau_eff).clamp(0.05, omega_max);
                 let one_minus_omega = 1.0 - omega;
 
                 for i in 0..NUM_DIRS_3D {

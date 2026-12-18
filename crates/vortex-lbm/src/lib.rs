@@ -1,3 +1,4 @@
+pub mod cht;
 pub mod config;
 pub mod config3d;
 pub mod cpu_solver;
@@ -7,7 +8,6 @@ pub mod gpu_solver_3d;
 pub mod lattice;
 pub mod lattice3d;
 pub mod surface3d;
-pub mod thermal;
 pub mod voxelizer;
 
 use vortex_ir::{CaseDocument, FieldSnapshot, FieldSnapshot3D, SolverTelemetry};
@@ -580,3 +580,4 @@ mod tests {
         );
     }
 }
+pub mod thermal;

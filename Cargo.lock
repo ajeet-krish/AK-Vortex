@@ -942,6 +942,8 @@ dependencies = [
  "bytemuck",
  "pollster",
  "rayon",
+ "serde",
+ "serde_json",
  "vortex-ir",
  "wgpu",
 ]
