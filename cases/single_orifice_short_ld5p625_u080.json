@@ -1,0 +1,77 @@
+{
+  "id": "single_orifice_short_ld5p625_u080",
+  "name": "single_orifice_short_ld5p625_u080",
+  "dimension": "D3",
+  "backend": "GpuLbm",
+  "grid": {
+    "nx": 192,
+    "ny": 50,
+    "nz": 50,
+    "lx": 0.0308,
+    "ly": 0.008,
+    "lz": 0.008
+  },
+  "fluid": {
+    "reynolds": 60000.0,
+    "mach": 0.03,
+    "gamma": 1.4,
+    "t_ref": 293.15,
+    "u_inflow": 0.0100531
+  },
+  "geometry": [
+    {
+      "id": "geo",
+      "name": "single orifice",
+      "visible": true,
+      "kind": {
+        "MeshFile": {
+          "path": "cad/single_orifice_short_ld5p625.stl",
+          "format": "Stl",
+          "invert_mask": true,
+          "scale": 0.001,
+          "rotate_z_to_x": false,
+          "offset": [
+            0.0,
+            0.004,
+            0.004
+          ]
+        }
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "in",
+      "name": "inlet",
+      "target_patch": "west",
+      "kind": {
+        "VelocityInlet": {
+          "velocity": [
+            0.0100531,
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "out",
+      "name": "outlet",
+      "target_patch": "east",
+      "kind": {
+        "PressureOutlet": {
+          "p_gauge": 0.0
+        }
+      }
+    }
+  ],
+  "wall_treatment": "NoSlip",
+  "inlet_profile": "Uniform",
+  "ref_length": 0.0032,
+  "internal_flow": true,
+  "initial_rest": true,
+  "min_tau": 0.505,
+  "omega_max": 1.995,
+  "trt": true,
+  "disable_les": false
+}

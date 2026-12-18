@@ -183,22 +183,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else {
             if sx < 0 {
                 if params.internal_flow != 0u {
-                    let nb = (z * params.ny + y) * params.nx + 1u;
                     var rc = 0.0;
-                    var ux_n = 0.0;
-                    var uy_n = 0.0;
-                    var uz_n = 0.0;
                     for (var k = 0u; k < 19u; k = k + 1u) {
-                        let fk = f_in[k * n_cells + nb];
-                        rc = rc + fk;
-                        ux_n = ux_n + fk * f32(cx3(k));
-                        uy_n = uy_n + fk * f32(cy3(k));
-                        uz_n = uz_n + fk * f32(cz3(k));
+                        rc = rc + f_in[k * n_cells + idx];
                     }
-                    let inv_c = select(1.0, 1.0 / rc, rc > 1e-6);
-                    ux_n = ux_n * inv_c; uy_n = uy_n * inv_c; uz_n = uz_n * inv_c;
-                    let fneq_nb = f_in[i * n_cells + nb] - feq3(i, rc, ux_n, uy_n, uz_n);
-                    pop[i] = feq3(i, rc, params.u_inflow, 0.0, 0.0) + fneq_nb;
+                    pop[i] = feq3(i, max(rc, 0.5), params.u_inflow, 0.0, 0.0);
                 } else {
                     pop[i] = feq3(i, 1.0, params.u_inflow, 0.0, 0.0);
                 }
@@ -218,8 +207,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     }
                     let inv_c = select(1.0, 1.0 / rc, rc > 1e-6);
                     ux_c = ux_c * inv_c; uy_c = uy_c * inv_c; uz_c = uz_c * inv_c;
-                    let fneq_nb = f_in[i * n_cells + nb] - feq3(i, rc, ux_c, uy_c, uz_c);
-                    pop[i] = feq3(i, 1.0, ux_c, uy_c, uz_c) + fneq_nb;
+                    let io = opp3(i);
+                    pop[i] = feq3(i, 1.0, ux_c, uy_c, uz_c)
+                           + feq3(io, 1.0, ux_c, uy_c, uz_c)
+                           - f_in[io * n_cells + nb];
                 } else {
                     let ex_idx = (z * params.ny + y) * params.nx + (params.nx - 2u);
                     pop[i] = f_in[i * n_cells + ex_idx];
