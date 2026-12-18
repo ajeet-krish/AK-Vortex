@@ -4,6 +4,7 @@ use vortex_ir::{
 
 use crate::lattice3d::NUM_DIRS_3D;
 use crate::voxelizer::{compute_bouzidi_q, compute_mask_metrics, voxelize_stl_triangles};
+use crate::thermal::ThermalConfig3D;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaseMode3D {
@@ -27,6 +28,11 @@ pub struct LbmConfig3D {
     pub char_length: f32,
     pub ref_area: f32,
     pub free_slip_sides: bool,
+    pub internal_flow: bool,
+    pub initial_rest: bool,
+    pub omega_max: f32,
+    pub trt: bool,
+    pub thermal: Option<ThermalConfig3D>,
 }
 
 impl LbmConfig3D {
@@ -210,9 +216,16 @@ impl LbmConfig3D {
         let re = (case.fluid.reynolds as f32).max(1.0);
         let u_inflow = (case.fluid.u_inflow as f32).clamp(0.005, 0.12);
         let nu = u_inflow * char_length / re;
-        let tau = (0.5 + 3.0 * nu).max(0.515);
+        let min_tau = case.min_tau.unwrap_or(0.515).clamp(0.5005, 0.9);
+        let tau = (0.5 + 3.0 * nu).max(min_tau);
         let use_les = tau < 0.55;
+        let omega_max = case.omega_max.unwrap_or(if min_tau < 0.515 { 1.995 } else { 1.98 });
 
+        let thermal = if case.thermal.is_some() {
+            ThermalConfig3D::from_case(case, tau, u_inflow, char_length).ok()
+        } else {
+            None
+        };
         Self {
             nx,
             ny,
@@ -228,6 +241,11 @@ impl LbmConfig3D {
             char_length,
             ref_area,
             free_slip_sides: case.wall_treatment == WallTreatment::FreeSlip,
+            internal_flow: case.internal_flow,
+            initial_rest: case.initial_rest,
+            omega_max,
+            trt: case.trt,
+            thermal,
         }
     }
 }

@@ -7,6 +7,7 @@ pub mod gpu_solver_3d;
 pub mod lattice;
 pub mod lattice3d;
 pub mod surface3d;
+pub mod thermal;
 pub mod voxelizer;
 
 use vortex_ir::{CaseDocument, FieldSnapshot, FieldSnapshot3D, SolverTelemetry};
@@ -56,6 +57,13 @@ impl LbmEngine3D {
         match self {
             LbmEngine3D::Gpu(s) => s.snapshot_3d(),
             LbmEngine3D::Cpu { solver, .. } => solver.snapshot_3d(),
+        }
+    }
+
+    pub fn snapshot_temperature(&mut self) -> Option<Vec<f32>> {
+        match self {
+            LbmEngine3D::Gpu(s) => s.read_temperature(),
+            LbmEngine3D::Cpu { .. } => None,
         }
     }
 

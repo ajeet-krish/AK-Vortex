@@ -4,6 +4,7 @@ use wgpu::util::DeviceExt;
 
 use crate::config3d::{CaseMode3D, LbmConfig3D};
 use crate::lattice3d::{feq3d, NUM_DIRS_3D};
+use crate::thermal::ThermalConfig3D;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -17,9 +18,20 @@ struct GpuParams3D {
     use_les: u32,
     cs_smagorinsky: f32,
     free_slip_sides: u32,
-    _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
+    internal_flow: u32,
+    omega_max: f32,
+    trt: u32,
+}
+
+struct Thermal3DGpu {
+    _params_buf: wgpu::Buffer,
+    theta_buffer: wgpu::Buffer,
+    theta_staging: wgpu::Buffer,
+    pipeline: wgpu::ComputePipeline,
+    bg_a_to_b: wgpu::BindGroup,
+    bg_b_to_a: wgpu::BindGroup,
+    g_ping: bool,
+    cfg: ThermalConfig3D,
 }
 
 pub struct GpuLbmSolver3D {
@@ -37,6 +49,7 @@ pub struct GpuLbmSolver3D {
     ping: bool,
     prev_speed: Vec<f32>,
     last_macro: Vec<[f32; 4]>,
+    thermal: Option<Thermal3DGpu>,
 }
 
 impl GpuLbmSolver3D {
@@ -81,7 +94,11 @@ impl GpuLbmSolver3D {
         let mut prev_speed = vec![0.0f32; n_cells];
 
         for idx in 0..n_cells {
-            let ux = if config.mode == CaseMode3D::ExternalFlow && config.solid_mask[idx] == 0 {
+            let ux = if config.mode == CaseMode3D::ExternalFlow
+                && !config.initial_rest
+                && !config.internal_flow
+                && config.solid_mask[idx] == 0
+            {
                 config.u_inflow
             } else {
                 0.0
@@ -107,9 +124,9 @@ impl GpuLbmSolver3D {
             use_les: if config.use_les { 1 } else { 0 },
             cs_smagorinsky: config.cs_smagorinsky,
             free_slip_sides: if config.free_slip_sides { 1 } else { 0 },
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
+            internal_flow: if config.internal_flow { 1 } else { 0 },
+            omega_max: config.omega_max,
+            trt: if config.trt { 1 } else { 0 },
         };
 
         let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -277,6 +294,107 @@ impl GpuLbmSolver3D {
         let bind_group_a_to_b = make_bg("bg3d-a-to-b", &f_a, &f_b);
         let bind_group_b_to_a = make_bg("bg3d-b-to-a", &f_b, &f_a);
 
+        let thermal = if let Some(tc) = config.thermal.clone() {
+            let g_init = vec![0.0f32; n_cells * 7];
+            let g_a = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("thermal3d-g-a"),
+                contents: bytemuck::cast_slice(&g_init),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            });
+            let g_b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("thermal3d-g-b"),
+                contents: bytemuck::cast_slice(&g_init),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            });
+            let theta_zero = vec![0.0f32; n_cells];
+            let theta_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("thermal3d-theta"),
+                contents: bytemuck::cast_slice(&theta_zero),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            });
+            let theta_staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("thermal3d-theta-staging"),
+                size: (n_cells * std::mem::size_of::<f32>()) as u64,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            #[repr(C)]
+            #[derive(Clone, Copy, Pod, Zeroable)]
+            struct ThermalParams3D {
+                nx: u32, ny: u32, nz: u32, wall_fixed: u32, forced_inlet: u32,
+                _pad0: u32, _pad1: u32, _pad2: u32,
+                tau_t: f32, u_inflow: f32, theta_wall: f32, theta_inlet: f32,
+            }
+            let tp = ThermalParams3D {
+                nx: tc.nx, ny: tc.ny, nz: tc.nz,
+                wall_fixed: tc.wall_fixed as u32, forced_inlet: 1,
+                _pad0: 0, _pad1: 0, _pad2: 0,
+                tau_t: tc.tau_t, u_inflow: tc.u_inflow,
+                theta_wall: tc.theta_wall, theta_inlet: tc.theta_inlet,
+            };
+            let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("thermal3d-params"),
+                contents: bytemuck::bytes_of(&tp),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("d3q7-thermal-shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/d3q7_thermal.wgsl").into()),
+            });
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("thermal3d-bgl"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                    wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                    wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                    wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                    wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                    wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                ],
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("thermal3d-layout"),
+                bind_group_layouts: &[&bgl],
+                push_constant_ranges: &[],
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("thermal3d-pipeline"),
+                layout: Some(&pl),
+                module: &shader,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let make_bg_t = |label, gi: &wgpu::Buffer, go: &wgpu::Buffer| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: macro_buffer.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: gi.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: go.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 4, resource: solid_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 5, resource: theta_buffer.as_entire_binding() },
+                    ],
+                })
+            };
+            let bg_a_to_b = make_bg_t("thermal3d-a-to-b", &g_a, &g_b);
+            let bg_b_to_a = make_bg_t("thermal3d-b-to-a", &g_b, &g_a);
+            Some(Thermal3DGpu {
+                _params_buf: params_buf,
+                theta_buffer,
+                theta_staging,
+                pipeline,
+                bg_a_to_b,
+                bg_b_to_a,
+                g_ping: true,
+                cfg: tc,
+            })
+        } else {
+            None
+        };
+
         Some(Self {
             config,
             step: 0,
@@ -292,6 +410,7 @@ impl GpuLbmSolver3D {
             ping: true,
             prev_speed,
             last_macro,
+            thermal,
         })
     }
 
@@ -334,6 +453,21 @@ impl GpuLbmSolver3D {
                 pass.set_bind_group(0, &self.bind_group_b_to_a, &[]);
             }
             pass.dispatch_workgroups(wg_x, wg_y, wg_z);
+            drop(pass);
+            if let Some(th) = self.thermal.as_mut() {
+                let mut tpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("thermal3d-pass"),
+                    timestamp_writes: None,
+                });
+                tpass.set_pipeline(&th.pipeline);
+                if th.g_ping {
+                    tpass.set_bind_group(0, &th.bg_a_to_b, &[]);
+                } else {
+                    tpass.set_bind_group(0, &th.bg_b_to_a, &[]);
+                }
+                tpass.dispatch_workgroups(wg_x, wg_y, wg_z);
+                th.g_ping = !th.g_ping;
+            }
             self.ping = !self.ping;
             self.step += 1;
         }
@@ -403,6 +537,33 @@ impl GpuLbmSolver3D {
             cl,
             diverged: self.diverged,
             backend: self.backend_name.clone(),
+        }
+    }
+
+    pub fn read_temperature(&mut self) -> Option<Vec<f32>> {
+        let th = self.thermal.as_mut()?;
+        let n = (th.cfg.nx as usize) * (th.cfg.ny as usize) * (th.cfg.nz as usize);
+        let bytes = (n * std::mem::size_of::<f32>()) as u64;
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("thermal3d-read-encoder"),
+        });
+        encoder.copy_buffer_to_buffer(&th.theta_buffer, 0, &th.theta_staging, 0, bytes);
+        self.queue.submit(Some(encoder.finish()));
+        let slice = th.theta_staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        if matches!(rx.recv(), Ok(Ok(()))) {
+            let view = slice.get_mapped_range();
+            let data: &[f32] = bytemuck::cast_slice(&view);
+            let out = data.to_vec();
+            drop(view);
+            th.theta_staging.unmap();
+            Some(out)
+        } else {
+            None
         }
     }
 

@@ -12,7 +12,8 @@ use vortex_ir::{
     SolverTelemetry, SurfaceField3D,
 };
 use vortex_lbm::{
-    extract_surface_3d, CpuLbmSolver, CpuLbmSolver3D, LbmConfig, LbmConfig3D, LbmEngine,
+    extract_surface_3d, thermal::{CpuThermalSolver2D, GpuThermalSolver2D, ThermalConfig2D, ThermalSnapshot2D},
+    CpuLbmSolver, CpuLbmSolver3D, LbmConfig, LbmConfig3D, LbmEngine,
     LbmEngine3D,
 };
 
@@ -32,6 +33,12 @@ enum Command {
         out_path: PathBuf,
     },
     Run {
+        case_path: PathBuf,
+        steps: u32,
+        prefer_gpu: bool,
+        out_dir: Option<PathBuf>,
+    },
+    Thermal {
         case_path: PathBuf,
         steps: u32,
         prefer_gpu: bool,
@@ -184,6 +191,44 @@ where
             }
 
             Ok(Command::Run {
+                case_path: PathBuf::from(case_path),
+                steps,
+                prefer_gpu,
+                out_dir,
+            })
+        }
+        "thermal" => {
+            let case_path = iter
+                .next()
+                .ok_or_else(|| "missing <case.json> for thermal".to_string())?;
+            let mut steps: u32 = 1000;
+            let mut prefer_gpu = true;
+            let mut out_dir: Option<PathBuf> = None;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--steps" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--steps requires a positive integer".to_string())?;
+                        steps = val
+                            .parse::<u32>()
+                            .map_err(|_| format!("invalid --steps value: {val}"))?;
+                        if steps == 0 {
+                            return Err("--steps must be greater than 0".to_string());
+                        }
+                    }
+                    "--cpu" => prefer_gpu = false,
+                    "--gpu" => prefer_gpu = true,
+                    "--out" => {
+                        let dir = iter
+                            .next()
+                            .ok_or_else(|| "--out requires a directory path".to_string())?;
+                        out_dir = Some(PathBuf::from(dir));
+                    }
+                    other => return Err(format!("unknown flag for thermal: {other}")),
+                }
+            }
+            Ok(Command::Thermal {
                 case_path: PathBuf::from(case_path),
                 steps,
                 prefer_gpu,
@@ -355,6 +400,22 @@ fn write_f32_bin(path: &Path, data: &[f32]) -> Result<(), String> {
     Ok(())
 }
 
+fn write_temperature_3d_bin(path: &Path, nx: u32, ny: u32, nz: u32, data: &[f32]) -> Result<(), String> {
+    use std::io::Write;
+    let file = fs::File::create(path)
+        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let mut w = std::io::BufWriter::new(file);
+    w.write_all(b"T3D1").map_err(|e| e.to_string())?;
+    w.write_all(&nx.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&ny.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&nz.to_le_bytes()).map_err(|e| e.to_string())?;
+    for &val in data {
+        w.write_all(&val.to_le_bytes()).map_err(|e| e.to_string())?;
+    }
+    w.flush().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn write_vtk_scalar(out: &mut String, name: &str, data: &[f32], n_points: usize) {
     let _ = writeln!(out, "SCALARS {name} float 1");
     let _ = writeln!(out, "LOOKUP_TABLE default");
@@ -515,6 +576,12 @@ fn cmd_run(
             let snap = engine.snapshot_3d();
             let n_cells = (snap.nx as usize) * (snap.ny as usize) * (snap.nz as usize);
             write_snapshot_3d_bin(&target_dir.join("snapshot_3d.bin"), &snap)?;
+            if case.thermal.is_some() {
+                let theta = engine
+                    .snapshot_temperature()
+                    .ok_or_else(|| "thermal 3D requires GPU LBM backend; temperature unavailable".to_string())?;
+                write_temperature_3d_bin(&target_dir.join("theta_3d.bin"), snap.nx, snap.ny, snap.nz, &theta)?;
+            }
 
             if n_cells <= 150_000 {
                 let snap_path = target_dir.join("snapshot_3d.json");
@@ -968,6 +1035,12 @@ fn main() {
             prefer_gpu,
             out_dir,
         } => cmd_run(&case_path, steps, prefer_gpu, out_dir),
+        Command::Thermal {
+            case_path,
+            steps,
+            prefer_gpu,
+            out_dir,
+        } => cmd_thermal(&case_path, steps, prefer_gpu, out_dir),
     };
 
     if let Err(err) = result {
@@ -1115,4 +1188,97 @@ mod tests {
         assert!(vtk.contains("POINTS 1 float"));
         assert!(vtk.contains("SCALARS cp float 1"));
     }
+}
+
+fn write_thermal_2d_bin(path: &Path, snap: &ThermalSnapshot2D) -> Result<(), String> {
+    use std::io::Write;
+    let file = fs::File::create(path)
+        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let mut w = std::io::BufWriter::new(file);
+    w.write_all(b"T2D1").map_err(|e| e.to_string())?;
+    w.write_all(&snap.nx.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&snap.ny.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&snap.step.to_le_bytes()).map_err(|e| e.to_string())?;
+    for slice in [&snap.u, &snap.v, &snap.theta] {
+        for &val in slice {
+            w.write_all(&val.to_le_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    w.write_all(&snap.solid).map_err(|e| e.to_string())?;
+    w.flush().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn cmd_thermal(
+    case_path: &Path,
+    steps: u32,
+    prefer_gpu: bool,
+    out_dir: Option<PathBuf>,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(case_path)
+        .map_err(|e| format!("failed to read {}: {e}", case_path.display()))?;
+    let case: CaseDocument = serde_json::from_str(&raw)
+        .map_err(|e| format!("failed to parse {}: {e}", case_path.display()))?;
+    if case.dimension != Dimension::D2 {
+        return Err("vortex thermal currently supports Dimension::D2 cases".to_string());
+    }
+    let cfg = ThermalConfig2D::from_case(&case)?;
+    let target_dir = out_dir.unwrap_or_else(|| PathBuf::from("output").join(safe_case_token(&case.id)));
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("failed to create {}: {e}", target_dir.display()))?;
+    let start = Instant::now();
+    let (mut snap, backend): (ThermalSnapshot2D, String) = if prefer_gpu {
+        if let Some(mut gpu) = GpuThermalSolver2D::try_new(cfg.clone()) {
+            let backend = gpu.backend_label().to_string();
+            let mut remaining = steps;
+            let mut last = gpu.snapshot();
+            while remaining > 0 {
+                let batch = remaining.min(250);
+                last = gpu.step(batch);
+                remaining -= batch;
+                if gpu.diverged {
+                    break;
+                }
+            }
+            (last, backend)
+        } else {
+            let mut cpu = CpuThermalSolver2D::new(cfg.clone());
+            let last = cpu.step(steps);
+            (last, "CPU-THERMAL-2D (rayon, GPU declined)".to_string())
+        }
+    } else {
+        let mut cpu = CpuThermalSolver2D::new(cfg.clone());
+        let last = cpu.step(steps);
+        (last, "CPU-THERMAL-2D (rayon)".to_string())
+    };
+    write_thermal_2d_bin(&target_dir.join("thermal_2d.bin"), &snap)?;
+    let meta = serde_json::json!({
+        "case_id": case.id,
+        "case_name": case.name,
+        "backend": backend,
+        "nx": snap.nx,
+        "ny": snap.ny,
+        "dx_m": cfg.dx_m,
+        "dt_s": cfg.dt_s,
+        "tau": cfg.tau,
+        "tau_t": cfg.tau_t,
+        "buoyancy_y_lat": cfg.buoyancy_y,
+        "u_inflow_lat": cfg.u_inflow,
+        "u_phys": cfg.u_phys,
+        "ambient_temp": cfg.ambient_temp,
+        "wall_temp": cfg.wall_temp,
+        "delta_t_ref": cfg.delta_t_ref,
+        "axisymmetric": cfg.axisymmetric,
+        "steps": snap.step,
+        "max_speed": snap.max_speed,
+        "max_theta": snap.max_theta,
+        "residual": snap.residual,
+        "diverged": false,
+        "elapsed_ms": start.elapsed().as_millis() as u64
+    });
+    fs::write(target_dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap())
+        .map_err(|e| e.to_string())?;
+    println!("Thermal 2D run complete: {} steps, backend {}, max_theta {:.4}, max_speed {:.4}",
+        snap.step, meta["backend"], snap.max_theta, snap.max_speed);
+    Ok(())
 }

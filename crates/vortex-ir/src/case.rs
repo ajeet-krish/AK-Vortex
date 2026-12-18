@@ -103,6 +103,36 @@ impl DomainGrid {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThermalParams {
+    /// Ambient air temperature in kelvin.
+    pub ambient_temp: f64,
+    /// Fixed wall temperature in kelvin.
+    pub wall_temp: f64,
+    /// Thermal expansion coefficient (1/K) for the Boussinesq buoyancy term.
+    pub beta: f64,
+    /// Physical gravity vector in m/s^2.
+    pub gravity: [f64; 3],
+    /// Molecular Prandtl number.
+    pub prandtl: f64,
+    /// Reference temperature difference used to scale dimensionless theta = (T - T_amb) / delta_t_ref.
+    pub delta_t_ref: f64,
+    /// Physical characteristic velocity used to set the lattice time step.
+    pub u_phys: f64,
+    /// Use axisymmetric (r,z) cylindrical source terms in 2D.
+    #[serde(default)]
+    pub axisymmetric: bool,
+    /// Open (ambient pressure / temperature) outer boundaries.
+    #[serde(default)]
+    pub open_boundaries: bool,
+    /// Inlet temperature in kelvin for forced convection.
+    #[serde(default)]
+    pub inlet_temp: Option<f64>,
+    /// Optional wall boundary mode: "fixed" (default) or "adiabatic".
+    #[serde(default)]
+    pub wall_bc: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaseDocument {
     pub id: String,
     pub name: String,
@@ -120,6 +150,24 @@ pub struct CaseDocument {
     /// channel height). `None` derives it from the obstacle geometry as before.
     #[serde(default)]
     pub ref_length: Option<f64>,
+    /// Internal confined flow: velocity inlet with free pressure and pressure outlet.
+    #[serde(default)]
+    pub internal_flow: bool,
+    /// Initialize the flow field at rest instead of a uniform free stream.
+    #[serde(default)]
+    pub initial_rest: bool,
+    /// Optional lower bound on the lattice relaxation time tau (default 0.515).
+    #[serde(default)]
+    pub min_tau: Option<f32>,
+    /// Optional upper bound on the collision relaxation rate omega (default 1.98).
+    #[serde(default)]
+    pub omega_max: Option<f32>,
+    /// Use two-relaxation-time collision instead of the regularized BGK operator.
+    #[serde(default)]
+    pub trt: bool,
+    /// Optional passive-scalar temperature and Boussinesq buoyancy physics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal: Option<ThermalParams>,
 }
 
 impl CaseDocument {
@@ -184,6 +232,12 @@ impl CaseDocument {
             wall_treatment: WallTreatment::FreeSlip,
             inlet_profile: InletProfile::Uniform,
             ref_length: None,
+            internal_flow: false,
+            initial_rest: false,
+            min_tau: None,
+            omega_max: None,
+            trt: false,
+            thermal: None,
         }
     }
 
@@ -228,6 +282,12 @@ impl CaseDocument {
             wall_treatment: WallTreatment::FreeSlip,
             inlet_profile: InletProfile::Uniform,
             ref_length: None,
+            internal_flow: false,
+            initial_rest: false,
+            min_tau: None,
+            omega_max: None,
+            trt: false,
+            thermal: None,
         }
     }
 
@@ -293,6 +353,12 @@ impl CaseDocument {
             wall_treatment: WallTreatment::FreeSlip,
             inlet_profile: InletProfile::Uniform,
             ref_length: None,
+            internal_flow: false,
+            initial_rest: false,
+            min_tau: None,
+            omega_max: None,
+            trt: false,
+            thermal: None,
         }
     }
 
@@ -356,6 +422,12 @@ impl CaseDocument {
             inlet_profile: InletProfile::Parabolic,
             // Reynolds reference is the hydraulic diameter D_h = 2 * h_inlet, matching the legacy solver.
             ref_length: Some(1.0),
+            internal_flow: false,
+            initial_rest: false,
+            min_tau: None,
+            omega_max: None,
+            trt: false,
+            thermal: None,
         }
     }
 
@@ -430,6 +502,12 @@ impl CaseDocument {
             inlet_profile: InletProfile::Uniform,
             // The legacy solver uses the full channel height as the Reynolds reference.
             ref_length: Some(1.0),
+            internal_flow: false,
+            initial_rest: false,
+            min_tau: None,
+            omega_max: None,
+            trt: false,
+            thermal: None,
         }
     }
 
@@ -474,6 +552,12 @@ impl CaseDocument {
             wall_treatment: WallTreatment::NoSlip,
             inlet_profile: InletProfile::Uniform,
             ref_length: None,
+            internal_flow: false,
+            initial_rest: false,
+            min_tau: None,
+            omega_max: None,
+            trt: false,
+            thermal: None,
         }
     }
 
@@ -526,6 +610,12 @@ impl CaseDocument {
             wall_treatment: WallTreatment::FreeSlip,
             inlet_profile: InletProfile::Uniform,
             ref_length: None,
+            internal_flow: false,
+            initial_rest: false,
+            min_tau: None,
+            omega_max: None,
+            trt: false,
+            thermal: None,
         }
     }
 }

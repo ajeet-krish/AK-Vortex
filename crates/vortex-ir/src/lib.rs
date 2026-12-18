@@ -11,7 +11,7 @@ pub use cad_import::{
 };
 pub use case::{
     safe_case_token, CaseDocument, Dimension, DomainGrid, FluidParams, InletProfile, SolverBackend,
-    WallTreatment,
+    ThermalParams, WallTreatment,
 };
 pub use field::{
     Colormap, FieldKind, FieldSnapshot, FieldSnapshot3D, SolverTelemetry, SurfaceField3D,
