@@ -1,7 +1,12 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
 use bytemuck::{Pod, Zeroable};
 use vortex_ir::{FieldSnapshot3D, SolverTelemetry};
 use wgpu::util::DeviceExt;
 
+use crate::budget::{PacingState, ProgressCallback, RunBudget};
 use crate::config3d::{CaseMode3D, LbmConfig3D};
 use crate::lattice3d::{feq3d, NUM_DIRS_3D};
 use crate::thermal::ThermalConfig3D;
@@ -50,13 +55,29 @@ pub struct GpuLbmSolver3D {
     prev_speed: Vec<f32>,
     last_macro: Vec<[f32; 4]>,
     thermal: Option<Thermal3DGpu>,
+    budget: RunBudget,
+    pacing: PacingState,
+    progress: Option<ProgressCallback>,
 }
 
 impl GpuLbmSolver3D {
     pub fn try_new(config: LbmConfig3D) -> Option<Self> {
+        let budget = RunBudget::from_env().unwrap_or_else(|e| {
+            eprintln!("vortex-lbm: ignoring invalid budget configuration: {e}");
+            RunBudget::default()
+        });
+        Self::try_new_with_budget(config, budget)
+    }
+
+    pub fn try_new_with_budget(config: LbmConfig3D, budget: RunBudget) -> Option<Self> {
         let instance = wgpu::Instance::default();
+        let power_preference = if budget.wants_low_power_adapter() {
+            wgpu::PowerPreference::LowPower
+        } else {
+            wgpu::PowerPreference::HighPerformance
+        };
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference,
             compatible_surface: None,
             force_fallback_adapter: false,
         }))?;
@@ -123,7 +144,15 @@ impl GpuLbmSolver3D {
             tau: config.tau,
             use_les: if config.use_les { 1 } else { 0 },
             cs_smagorinsky: config.cs_smagorinsky,
-            free_slip_sides: if config.quarter_symmetry { 3 } else if config.open_sides { 2 } else if config.free_slip_sides { 1 } else { 0 },
+            free_slip_sides: if config.quarter_symmetry {
+                3
+            } else if config.open_sides {
+                2
+            } else if config.free_slip_sides {
+                1
+            } else {
+                0
+            },
             internal_flow: if config.internal_flow { 1 } else { 0 },
             omega_max: config.omega_max,
             trt: if config.trt { 1 } else { 0 },
@@ -321,16 +350,32 @@ impl GpuLbmSolver3D {
             #[repr(C)]
             #[derive(Clone, Copy, Pod, Zeroable)]
             struct ThermalParams3D {
-                nx: u32, ny: u32, nz: u32, wall_fixed: u32, forced_inlet: u32,
-                _pad0: u32, _pad1: u32, _pad2: u32,
-                tau_t: f32, u_inflow: f32, theta_wall: f32, theta_inlet: f32,
+                nx: u32,
+                ny: u32,
+                nz: u32,
+                wall_fixed: u32,
+                forced_inlet: u32,
+                _pad0: u32,
+                _pad1: u32,
+                _pad2: u32,
+                tau_t: f32,
+                u_inflow: f32,
+                theta_wall: f32,
+                theta_inlet: f32,
             }
             let tp = ThermalParams3D {
-                nx: tc.nx, ny: tc.ny, nz: tc.nz,
-                wall_fixed: tc.wall_fixed as u32, forced_inlet: 1,
-                _pad0: if config.open_sides { 1 } else { 0 }, _pad1: 0, _pad2: 0,
-                tau_t: tc.tau_t, u_inflow: tc.u_inflow,
-                theta_wall: tc.theta_wall, theta_inlet: tc.theta_inlet,
+                nx: tc.nx,
+                ny: tc.ny,
+                nz: tc.nz,
+                wall_fixed: tc.wall_fixed as u32,
+                forced_inlet: 1,
+                _pad0: if config.open_sides { 1 } else { 0 },
+                _pad1: 0,
+                _pad2: 0,
+                tau_t: tc.tau_t,
+                u_inflow: tc.u_inflow,
+                theta_wall: tc.theta_wall,
+                theta_inlet: tc.theta_inlet,
             };
             let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("thermal3d-params"),
@@ -344,12 +389,66 @@ impl GpuLbmSolver3D {
             let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("thermal3d-bgl"),
                 entries: &[
-                    wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                    wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                    wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                    wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                    wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                    wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: false },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
                 ],
             });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -370,12 +469,30 @@ impl GpuLbmSolver3D {
                     label: Some(label),
                     layout: &bgl,
                     entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: macro_buffer.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 2, resource: gi.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 3, resource: go.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 4, resource: solid_buf.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 5, resource: theta_buffer.as_entire_binding() },
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: params_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: macro_buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: gi.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: go.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: solid_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: theta_buffer.as_entire_binding(),
+                        },
                     ],
                 })
             };
@@ -395,6 +512,7 @@ impl GpuLbmSolver3D {
             None
         };
 
+        let pacing = PacingState::new(budget.duty(), budget.batch_target_ms);
         Some(Self {
             config,
             step: 0,
@@ -411,11 +529,45 @@ impl GpuLbmSolver3D {
             prev_speed,
             last_macro,
             thermal,
+            budget,
+            pacing,
+            progress: None,
         })
     }
 
     pub fn backend_label(&self) -> &str {
         &self.backend_name
+    }
+
+    /// Replace the run budget. Resets the measured batch size.
+    pub fn set_budget(&mut self, budget: RunBudget) {
+        self.pacing = PacingState::new(budget.duty(), budget.batch_target_ms);
+        self.budget = budget;
+    }
+
+    pub fn budget(&self) -> &RunBudget {
+        &self.budget
+    }
+
+    pub fn cancel_token(&self) -> Arc<AtomicBool> {
+        self.budget.cancel.clone()
+    }
+
+    pub fn request_cancel(&self) {
+        self.budget.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn clear_cancel(&self) {
+        self.budget.cancel.store(false, Ordering::Relaxed);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.budget.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Called once per completed GPU batch with the absolute step count.
+    pub fn set_progress(&mut self, callback: ProgressCallback) {
+        self.progress = Some(callback);
     }
 
     pub fn step(&mut self, n_steps: u32) -> SolverTelemetry {
@@ -435,11 +587,13 @@ impl GpuLbmSolver3D {
         let wg_y = self.config.ny.div_ceil(4);
         let wg_z = self.config.nz.div_ceil(4);
 
-        let n_cells = (self.config.nx as usize) * (self.config.ny as usize) * (self.config.nz as usize);
-        let max_passes: u32 = if n_cells > 20_000_000 { 40 } else if n_cells > 10_000_000 { 120 } else { n_steps.max(1) };
         let mut remaining_passes = n_steps;
         while remaining_passes > 0 {
-            let batch_passes = remaining_passes.min(max_passes);
+            if self.cancelled() {
+                break;
+            }
+            let batch_passes = self.pacing.passes_for_next_batch(remaining_passes);
+            let t0 = Instant::now();
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -477,7 +631,15 @@ impl GpuLbmSolver3D {
             }
             self.queue.submit(Some(encoder.finish()));
             self.device.poll(wgpu::Maintain::Wait);
+            self.pacing.observe(t0.elapsed(), batch_passes);
+            if let Some(cb) = &self.progress {
+                cb(self.step);
+            }
             remaining_passes -= batch_passes;
+            if self.cancelled() {
+                break;
+            }
+            self.pacing.sleep_pending(&self.budget.cancel);
         }
 
         let macro_bytes = (self.last_macro.len() * std::mem::size_of::<[f32; 4]>()) as u64;
@@ -527,20 +689,21 @@ impl GpuLbmSolver3D {
             0.0
         };
 
-        let (cd, cl) = if self.config.mode == CaseMode3D::ExternalFlow && self.config.thermal.is_none() {
-            let snap = self.snapshot_3d();
-            let surf = crate::surface3d::extract_surface_3d(
-                &snap,
-                self.config.nx as f64,
-                self.config.ny as f64,
-                self.config.nz as f64,
-                self.config.u_inflow,
-                self.config.ref_area,
-            );
-            (surf.cd, surf.cl)
-        } else {
-            (0.0, 0.0)
-        };
+        let (cd, cl) =
+            if self.config.mode == CaseMode3D::ExternalFlow && self.config.thermal.is_none() {
+                let snap = self.snapshot_3d();
+                let surf = crate::surface3d::extract_surface_3d(
+                    &snap,
+                    self.config.nx as f64,
+                    self.config.ny as f64,
+                    self.config.nz as f64,
+                    self.config.u_inflow,
+                    self.config.ref_area,
+                );
+                (surf.cd, surf.cl)
+            } else {
+                (0.0, 0.0)
+            };
 
         SolverTelemetry {
             step: self.step,
@@ -557,9 +720,11 @@ impl GpuLbmSolver3D {
         let th = self.thermal.as_mut()?;
         let n = (th.cfg.nx as usize) * (th.cfg.ny as usize) * (th.cfg.nz as usize);
         let bytes = (n * std::mem::size_of::<f32>()) as u64;
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("thermal3d-read-encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("thermal3d-read-encoder"),
+            });
         encoder.copy_buffer_to_buffer(&th.theta_buffer, 0, &th.theta_staging, 0, bytes);
         self.queue.submit(Some(encoder.finish()));
         let slice = th.theta_staging.slice(..);

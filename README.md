@@ -24,10 +24,42 @@ cargo run -p vortex-cli -- init-case cavity cases/2d_cavity_re100.json
 cargo run -p vortex-cli -- run cases/2d_cavity_re100.json --steps 500 --out output/cavity_re100
 ```
 
-Outputs written to `--out`:
-- `meta.json`: Solver backend, grid dimensions, Reynolds number, telemetry, and runtime
+Outputs written to `--out` (or `runs/<run_id>/` when omitted):
+- `result.json`: Status, exit code, backend, steps, timings, residual, forces, peak RSS, budget, warnings, output list
+- `job.json`: Resolved job (case, steps, budget, timeout)
+- `manifest.json`: Live ownership record (PID, status)
+- `logs/solver.log`: Progress and solver messages (never on stdout)
+- `meta.json`: Legacy telemetry summary
 - `snapshot.json`: Full `FieldSnapshot` (velocity, speed, density, pressure, vorticity, solid mask)
 - `field.vtk`: Legacy ASCII VTK `STRUCTURED_POINTS` for ParaView and Python post-processing
+
+---
+
+## Agent workflow and hardware budget
+
+The CLI exposes a bounded contract for agents: one `job.json` input, compact
+JSON on stdout (control commands stay under 2 KB), artifacts on disk in
+`runs/<run_id>/`, and stable exit codes (0 ok, 1 error, 2 invalid input,
+3 diverged, 4 resource refused, 5 cancelled).
+
+```bash
+vortex capabilities --json
+vortex validate examples/job_3d_sphere_re100.json --json
+vortex plan examples/job_3d_sphere_re100.json --json
+vortex run examples/job_3d_sphere_re100.json --json
+vortex result <run_id> --json
+vortex batch examples/batch_demo.json --json
+vortex clean --keep 10 --json
+```
+
+Runs are polite by default: GPU duty cycle 0.60 with 30 ms batches, CPU pool
+of physical cores minus one, memory cap at 60 percent of available RAM, and
+one GPU job at a time per user (advisory lock; `--wait` queues instead of
+failing). `--unthrottled` requests full speed. Pacing never changes results:
+snapshots are byte-identical across duty cycles. See
+[docs/AGENT_USAGE.md](docs/AGENT_USAGE.md),
+[docs/HARDWARE_BUDGET.md](docs/HARDWARE_BUDGET.md), `schema/`,
+`vortex.toml.example`, and [skills/ak-vortex/SKILL.md](skills/ak-vortex/SKILL.md).
 
 ---
 

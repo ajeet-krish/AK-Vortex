@@ -1,3 +1,5 @@
+pub mod adapter;
+pub mod budget;
 pub mod cht;
 pub mod config;
 pub mod config3d;
@@ -7,19 +9,34 @@ pub mod gpu_solver;
 pub mod gpu_solver_3d;
 pub mod lattice;
 pub mod lattice3d;
+pub mod lock;
 pub mod steady;
 pub mod surface3d;
 pub mod voxelizer;
 
 use vortex_ir::{CaseDocument, FieldSnapshot, FieldSnapshot3D, SolverTelemetry};
 
+pub use adapter::{probe_adapter, AdapterProbe};
+pub use budget::{
+    build_cpu_pool, duty_sleep, effective_threads, estimate_case_resources,
+    resolve_estimate_backend, BudgetSummary, PacingState, ProgressCallback, RunBackend, RunBudget,
+    RunSummary,
+};
 pub use config::{CaseMode, LbmConfig};
 pub use config3d::{CaseMode3D, LbmConfig3D};
 pub use cpu_solver::CpuLbmSolver;
 pub use cpu_solver_3d::CpuLbmSolver3D;
 pub use gpu_solver::GpuLbmSolver;
 pub use gpu_solver_3d::GpuLbmSolver3D;
+pub use lock::{GpuLock, LockError};
 pub use surface3d::extract_surface_3d;
+
+fn default_budget() -> RunBudget {
+    RunBudget::from_env().unwrap_or_else(|e| {
+        eprintln!("vortex-lbm: ignoring invalid budget configuration: {e}");
+        RunBudget::default()
+    })
+}
 
 pub enum LbmEngine3D {
     Gpu(GpuLbmSolver3D),
@@ -30,19 +47,26 @@ pub enum LbmEngine3D {
 }
 
 impl LbmEngine3D {
+    /// Build a 3D engine with the default (environment-resolved) budget.
     pub fn from_case(case: &CaseDocument, prefer_gpu: bool) -> Self {
+        Self::from_case_with_budget(case, prefer_gpu, default_budget())
+    }
+
+    /// Build a 3D engine with an explicit budget. The budget's cancel token is
+    /// shared with the solver, so a caller can cancel from a signal handler.
+    pub fn from_case_with_budget(case: &CaseDocument, prefer_gpu: bool, budget: RunBudget) -> Self {
         let cfg = LbmConfig3D::from_case(case);
         if prefer_gpu {
-            if let Some(gpu) = GpuLbmSolver3D::try_new(cfg.clone()) {
+            if let Some(gpu) = GpuLbmSolver3D::try_new_with_budget(cfg.clone(), budget.clone()) {
                 return Self::Gpu(gpu);
             }
             return Self::Cpu {
-                solver: CpuLbmSolver3D::new(cfg),
+                solver: CpuLbmSolver3D::new_with_cancel(cfg, budget.cancel.clone()),
                 gpu_declined: true,
             };
         }
         Self::Cpu {
-            solver: CpuLbmSolver3D::new(cfg),
+            solver: CpuLbmSolver3D::new_with_cancel(cfg, budget.cancel.clone()),
             gpu_declined: false,
         }
     }
@@ -83,9 +107,36 @@ impl LbmEngine3D {
                 ..
             } => "CPU-LBM-3D (rayon)",
             LbmEngine3D::Cpu {
-                gpu_declined: true,
-                ..
+                gpu_declined: true, ..
             } => "CPU-LBM-3D (rayon, GPU declined)",
+        }
+    }
+
+    pub fn request_cancel(&self) {
+        match self {
+            LbmEngine3D::Gpu(s) => s.request_cancel(),
+            LbmEngine3D::Cpu { solver, .. } => solver.request_cancel(),
+        }
+    }
+
+    pub fn clear_cancel(&self) {
+        match self {
+            LbmEngine3D::Gpu(s) => s.clear_cancel(),
+            LbmEngine3D::Cpu { solver, .. } => solver.clear_cancel(),
+        }
+    }
+
+    pub fn cancelled(&self) -> bool {
+        match self {
+            LbmEngine3D::Gpu(s) => s.cancelled(),
+            LbmEngine3D::Cpu { solver, .. } => solver.cancelled(),
+        }
+    }
+
+    /// Progress callback for GPU batching (ignored by the CPU solver).
+    pub fn set_progress(&mut self, callback: ProgressCallback) {
+        if let LbmEngine3D::Gpu(s) = self {
+            s.set_progress(callback);
         }
     }
 }
@@ -100,19 +151,26 @@ pub enum LbmEngine {
 }
 
 impl LbmEngine {
+    /// Build a 2D engine with the default (environment-resolved) budget.
     pub fn from_case(case: &CaseDocument, prefer_gpu: bool) -> Self {
+        Self::from_case_with_budget(case, prefer_gpu, default_budget())
+    }
+
+    /// Build a 2D engine with an explicit budget. The budget's cancel token is
+    /// shared with the solver.
+    pub fn from_case_with_budget(case: &CaseDocument, prefer_gpu: bool, budget: RunBudget) -> Self {
         let cfg = LbmConfig::from_case(case);
         if prefer_gpu {
-            if let Some(gpu) = GpuLbmSolver::try_new(cfg.clone()) {
+            if let Some(gpu) = GpuLbmSolver::try_new_with_budget(cfg.clone(), budget.clone()) {
                 return Self::Gpu(gpu);
             }
             return Self::Cpu {
-                solver: CpuLbmSolver::new(cfg),
+                solver: CpuLbmSolver::new_with_cancel(cfg, budget.cancel.clone()),
                 gpu_declined: true,
             };
         }
         Self::Cpu {
-            solver: CpuLbmSolver::new(cfg),
+            solver: CpuLbmSolver::new_with_cancel(cfg, budget.cancel.clone()),
             gpu_declined: false,
         }
     }
@@ -139,22 +197,36 @@ impl LbmEngine {
                 ..
             } => "CPU-LBM (rayon)",
             LbmEngine::Cpu {
-                gpu_declined: true,
-                ..
+                gpu_declined: true, ..
             } => "CPU-LBM (rayon, GPU declined)",
         }
     }
 
-    // The GPU variant has no cancellation token, so these calls are no-ops for it.
     pub fn request_cancel(&self) {
-        if let LbmEngine::Cpu { solver, .. } = self {
-            solver.request_cancel();
+        match self {
+            LbmEngine::Gpu(s) => s.request_cancel(),
+            LbmEngine::Cpu { solver, .. } => solver.request_cancel(),
         }
     }
 
     pub fn clear_cancel(&self) {
-        if let LbmEngine::Cpu { solver, .. } = self {
-            solver.clear_cancel();
+        match self {
+            LbmEngine::Gpu(s) => s.clear_cancel(),
+            LbmEngine::Cpu { solver, .. } => solver.clear_cancel(),
+        }
+    }
+
+    pub fn cancelled(&self) -> bool {
+        match self {
+            LbmEngine::Gpu(s) => s.cancelled(),
+            LbmEngine::Cpu { solver, .. } => solver.cancelled(),
+        }
+    }
+
+    /// Progress callback for GPU batching (ignored by the CPU solver).
+    pub fn set_progress(&mut self, callback: ProgressCallback) {
+        if let LbmEngine::Gpu(s) = self {
+            s.set_progress(callback);
         }
     }
 }
@@ -197,8 +269,14 @@ mod tests {
         let ny = snap.ny as usize;
         let upper_u = snap.u[(ny - 3) * nx + nx / 2];
         let lower_u = snap.u[(ny / 3) * nx + nx / 2];
-        assert!(upper_u > 0.0, "expected positive upper lid-driven flow, got {upper_u}");
-        assert!(lower_u < 0.0, "expected negative lower return vortex, got {lower_u}");
+        assert!(
+            upper_u > 0.0,
+            "expected positive upper lid-driven flow, got {upper_u}"
+        );
+        assert!(
+            lower_u < 0.0,
+            "expected negative lower return vortex, got {lower_u}"
+        );
     }
 
     #[test]
@@ -283,9 +361,17 @@ mod tests {
             let mut solver = CpuLbmSolver::new(cfg);
             let tel = solver.step(150);
             assert!(!tel.diverged, "{} diverged", case.name);
-            assert!(tel.max_speed.is_finite() && tel.max_speed > 0.0, "{} has invalid speed", case.name);
+            assert!(
+                tel.max_speed.is_finite() && tel.max_speed > 0.0,
+                "{} has invalid speed",
+                case.name
+            );
             let snap = solver.snapshot();
-            assert!(snap.speed.iter().all(|s| s.is_finite()), "{} has non-finite field", case.name);
+            assert!(
+                snap.speed.iter().all(|s| s.is_finite()),
+                "{} has non-finite field",
+                case.name
+            );
         }
     }
 
@@ -296,13 +382,12 @@ mod tests {
         // centerline at Re = 100. y is normalized cavity height, u is
         // normalized by the lid velocity.
         const GHIA_Y: [f64; 17] = [
-            0.0000, 0.0547, 0.0625, 0.0703, 0.1016, 0.1719, 0.2813, 0.4531, 0.5000,
-            0.6172, 0.7344, 0.8516, 0.9531, 0.9609, 0.9688, 0.9766, 1.0000,
+            0.0000, 0.0547, 0.0625, 0.0703, 0.1016, 0.1719, 0.2813, 0.4531, 0.5000, 0.6172, 0.7344,
+            0.8516, 0.9531, 0.9609, 0.9688, 0.9766, 1.0000,
         ];
         const GHIA_U: [f64; 17] = [
-            0.000000, -0.03717, -0.04192, -0.04775, -0.06434, -0.10150, -0.15662,
-            -0.21090, -0.20581, -0.13641, 0.00332, 0.23151, 0.68717, 0.73722,
-            0.78871, 0.84123, 1.000000,
+            0.000000, -0.03717, -0.04192, -0.04775, -0.06434, -0.10150, -0.15662, -0.21090,
+            -0.20581, -0.13641, 0.00332, 0.23151, 0.68717, 0.73722, 0.78871, 0.84123, 1.000000,
         ];
 
         let mut case = CaseDocument::cavity_re400();
@@ -543,7 +628,11 @@ mod tests {
         let tel = solver.step(100);
         assert!(!tel.diverged);
         assert!(tel.max_speed > 0.01);
-        assert!(tel.cd > 0.0, "expected positive 3D sphere drag, got {}", tel.cd);
+        assert!(
+            tel.cd > 0.0,
+            "expected positive 3D sphere drag, got {}",
+            tel.cd
+        );
     }
 
     #[test]
@@ -579,6 +668,61 @@ mod tests {
             rms < 1e-4,
             "3D GPU vs CPU RMS velocity difference too large: {rms}"
         );
+    }
+
+    #[test]
+    fn gpu_snapshot_is_identical_across_duty_cycles() {
+        let mut case = CaseDocument::cavity_3d_re100();
+        case.grid.nx = 24;
+        case.grid.ny = 24;
+        case.grid.nz = 24;
+        let cfg = LbmConfig3D::from_case(&case);
+
+        let mut paced = RunBudget::default();
+        paced.gpu_duty = 0.3;
+        paced.batch_target_ms = 2;
+        let fast = RunBudget::unthrottled();
+
+        let Some(mut solver_paced) = GpuLbmSolver3D::try_new_with_budget(cfg.clone(), paced) else {
+            return;
+        };
+        let Some(mut solver_fast) = GpuLbmSolver3D::try_new_with_budget(cfg, fast) else {
+            return;
+        };
+
+        let tel_paced = solver_paced.step(60);
+        let tel_fast = solver_fast.step(60);
+        assert!(!tel_paced.diverged && !tel_fast.diverged);
+        assert_eq!(tel_paced.step, tel_fast.step);
+
+        let a = solver_paced.snapshot_3d();
+        let b = solver_fast.snapshot_3d();
+        assert_eq!(a.u, b.u, "paced snapshot differs from unthrottled");
+        assert_eq!(a.v, b.v);
+        assert_eq!(a.w, b.w);
+        assert_eq!(a.rho, b.rho);
+    }
+
+    #[test]
+    fn cancel_flag_stops_cpu_and_gpu_before_first_pass() {
+        let mut case = CaseDocument::cavity_3d_re100();
+        case.grid.nx = 24;
+        case.grid.ny = 24;
+        case.grid.nz = 24;
+        let cfg = LbmConfig3D::from_case(&case);
+
+        let budget = RunBudget::unthrottled();
+        budget
+            .cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut cpu = CpuLbmSolver3D::new_with_cancel(cfg.clone(), budget.cancel.clone());
+        let tel = cpu.step(100);
+        assert_eq!(tel.step, 0, "CPU solver ignored pre-set cancel");
+
+        if let Some(mut gpu) = GpuLbmSolver3D::try_new_with_budget(cfg, budget) {
+            let tel = gpu.step(100);
+            assert_eq!(tel.step, 0, "GPU solver ignored pre-set cancel");
+        }
     }
 }
 pub mod thermal;

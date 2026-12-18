@@ -1,0 +1,8 @@
+{
+  "schema_version": "1",
+  "jobs": ["job_3d_sphere_re100.json"],
+  "budget": {
+    "backend": "auto",
+    "gpu_duty": 0.6
+  }
+}

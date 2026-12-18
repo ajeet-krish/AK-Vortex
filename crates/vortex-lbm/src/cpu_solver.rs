@@ -21,6 +21,11 @@ pub struct CpuLbmSolver {
 
 impl CpuLbmSolver {
     pub fn new(config: LbmConfig) -> Self {
+        Self::new_with_cancel(config, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// Build a CPU solver sharing the caller's cancellation flag.
+    pub fn new_with_cancel(config: LbmConfig, cancel: Arc<AtomicBool>) -> Self {
         let n_cells = (config.nx * config.ny) as usize;
         let mut f = vec![0.0f32; n_cells * NUM_DIRS];
         let u = vec![0.0f32; n_cells];
@@ -50,7 +55,7 @@ impl CpuLbmSolver {
             prev_speed,
             step: 0,
             diverged: false,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel,
         }
     }
 
@@ -114,112 +119,112 @@ impl CpuLbmSolver {
                 let rho_buf = &mut self.rho;
 
                 f_out
-                .par_chunks_mut(NUM_DIRS)
-                .zip(u_buf.par_iter_mut())
-                .zip(v_buf.par_iter_mut())
-                .zip(rho_buf.par_iter_mut())
-                .enumerate()
-                .for_each(|(idx, (((cell_out, u_cell), v_cell), rho_cell))| {
-                    let x = idx % nx;
-                    let y = idx / nx;
+                    .par_chunks_mut(NUM_DIRS)
+                    .zip(u_buf.par_iter_mut())
+                    .zip(v_buf.par_iter_mut())
+                    .zip(rho_buf.par_iter_mut())
+                    .enumerate()
+                    .for_each(|(idx, (((cell_out, u_cell), v_cell), rho_cell))| {
+                        let x = idx % nx;
+                        let y = idx / nx;
 
-                    if solid[idx] != 0 {
-                        *u_cell = 0.0;
-                        *v_cell = 0.0;
-                        *rho_cell = 1.0;
-                        for i in 0..NUM_DIRS {
-                            cell_out[i] = f_in[idx * NUM_DIRS + i];
-                        }
-                        return;
-                    }
-
-                    // Pull populations from neighbors (with half-way bounce-back on solid/walls)
-                    let mut pop = [0.0f32; NUM_DIRS];
-                    for i in 0..NUM_DIRS {
-                        let sx = x as i32 - CX[i];
-                        let sy = y as i32 - CY[i];
-                        if sx >= 0 && sx < nx as i32 && sy >= 0 && sy < ny as i32 {
-                            let sidx = (sy as usize) * nx + (sx as usize);
-                            if solid[sidx] != 0 {
-                                pop[i] = f_in[idx * NUM_DIRS + OPPOSITE[i]];
-                            } else {
-                                pop[i] = f_in[sidx * NUM_DIRS + i];
+                        if solid[idx] != 0 {
+                            *u_cell = 0.0;
+                            *v_cell = 0.0;
+                            *rho_cell = 1.0;
+                            for i in 0..NUM_DIRS {
+                                cell_out[i] = f_in[idx * NUM_DIRS + i];
                             }
-                        } else {
-                            pop[i] = f_in[idx * NUM_DIRS + OPPOSITE[i]];
+                            return;
                         }
-                    }
 
-                    // Macroscopic quantities
-                    let mut r = 0.0f32;
-                    let mut ux = 0.0f32;
-                    let mut uy = 0.0f32;
-                    for i in 0..NUM_DIRS {
-                        r += pop[i];
-                        ux += pop[i] * (CX[i] as f32);
-                        uy += pop[i] * (CY[i] as f32);
-                    }
-                    let inv_r = if r > 1e-6 { 1.0 / r } else { 1.0 };
-                    ux *= inv_r;
-                    uy *= inv_r;
-
-                    *rho_cell = r;
-                    *u_cell = ux;
-                    *v_cell = uy;
-
-                    // Optional Smagorinsky LES effective shear rate
-                    let mut s_shear = mrt_base.s_shear;
-                    if use_les {
-                        let mut pxx = 0.0f32;
-                        let mut pyy = 0.0f32;
-                        let mut pxy = 0.0f32;
+                        // Pull populations from neighbors (with half-way bounce-back on solid/walls)
+                        let mut pop = [0.0f32; NUM_DIRS];
                         for i in 0..NUM_DIRS {
-                            let fneq = pop[i] - feq(i, r, ux, uy);
-                            let cx = CX[i] as f32;
-                            let cy = CY[i] as f32;
-                            pxx += cx * cx * fneq;
-                            pyy += cy * cy * fneq;
-                            pxy += cx * cy * fneq;
+                            let sx = x as i32 - CX[i];
+                            let sy = y as i32 - CY[i];
+                            if sx >= 0 && sx < nx as i32 && sy >= 0 && sy < ny as i32 {
+                                let sidx = (sy as usize) * nx + (sx as usize);
+                                if solid[sidx] != 0 {
+                                    pop[i] = f_in[idx * NUM_DIRS + OPPOSITE[i]];
+                                } else {
+                                    pop[i] = f_in[sidx * NUM_DIRS + i];
+                                }
+                            } else {
+                                pop[i] = f_in[idx * NUM_DIRS + OPPOSITE[i]];
+                            }
                         }
-                        let q = (pxx * pxx + pyy * pyy + 2.0 * pxy * pxy).sqrt();
-                        let tau_eff = 0.5
-                            * (tau_0
-                                + (tau_0 * tau_0 + 18.0 * cs * cs * q / r.max(0.1)).sqrt());
-                        s_shear = (1.0 / tau_eff.max(0.505)).clamp(0.5, 1.99);
-                    }
 
-                    // d'Humieres D2Q9 MRT collision
-                    let m = to_moments(&pop);
-                    let uu = ux * ux + uy * uy;
-                    let meq = [
-                        r,
-                        r * (-2.0 + 3.0 * uu),
-                        r * (1.0 - 3.0 * uu),
-                        r * ux,
-                        -r * ux,
-                        r * uy,
-                        -r * uy,
-                        r * (ux * ux - uy * uy),
-                        r * ux * uy,
-                    ];
-                    let s = [
-                        0.0,
-                        mrt_base.s_bulk,
-                        mrt_base.s_bulk,
-                        0.0,
-                        mrt_base.s_normal,
-                        0.0,
-                        mrt_base.s_normal,
-                        s_shear,
-                        s_shear,
-                    ];
-                    let mut m_post = [0.0f32; NUM_DIRS];
-                    for k in 0..NUM_DIRS {
-                        m_post[k] = m[k] - s[k] * (m[k] - meq[k]);
-                    }
-                    let post = to_populations(&m_post);
-                    cell_out.copy_from_slice(&post);
-                });
+                        // Macroscopic quantities
+                        let mut r = 0.0f32;
+                        let mut ux = 0.0f32;
+                        let mut uy = 0.0f32;
+                        for i in 0..NUM_DIRS {
+                            r += pop[i];
+                            ux += pop[i] * (CX[i] as f32);
+                            uy += pop[i] * (CY[i] as f32);
+                        }
+                        let inv_r = if r > 1e-6 { 1.0 / r } else { 1.0 };
+                        ux *= inv_r;
+                        uy *= inv_r;
+
+                        *rho_cell = r;
+                        *u_cell = ux;
+                        *v_cell = uy;
+
+                        // Optional Smagorinsky LES effective shear rate
+                        let mut s_shear = mrt_base.s_shear;
+                        if use_les {
+                            let mut pxx = 0.0f32;
+                            let mut pyy = 0.0f32;
+                            let mut pxy = 0.0f32;
+                            for i in 0..NUM_DIRS {
+                                let fneq = pop[i] - feq(i, r, ux, uy);
+                                let cx = CX[i] as f32;
+                                let cy = CY[i] as f32;
+                                pxx += cx * cx * fneq;
+                                pyy += cy * cy * fneq;
+                                pxy += cx * cy * fneq;
+                            }
+                            let q = (pxx * pxx + pyy * pyy + 2.0 * pxy * pxy).sqrt();
+                            let tau_eff = 0.5
+                                * (tau_0
+                                    + (tau_0 * tau_0 + 18.0 * cs * cs * q / r.max(0.1)).sqrt());
+                            s_shear = (1.0 / tau_eff.max(0.505)).clamp(0.5, 1.99);
+                        }
+
+                        // d'Humieres D2Q9 MRT collision
+                        let m = to_moments(&pop);
+                        let uu = ux * ux + uy * uy;
+                        let meq = [
+                            r,
+                            r * (-2.0 + 3.0 * uu),
+                            r * (1.0 - 3.0 * uu),
+                            r * ux,
+                            -r * ux,
+                            r * uy,
+                            -r * uy,
+                            r * (ux * ux - uy * uy),
+                            r * ux * uy,
+                        ];
+                        let s = [
+                            0.0,
+                            mrt_base.s_bulk,
+                            mrt_base.s_bulk,
+                            0.0,
+                            mrt_base.s_normal,
+                            0.0,
+                            mrt_base.s_normal,
+                            s_shear,
+                            s_shear,
+                        ];
+                        let mut m_post = [0.0f32; NUM_DIRS];
+                        for k in 0..NUM_DIRS {
+                            m_post[k] = m[k] - s[k] * (m[k] - meq[k]);
+                        }
+                        let post = to_populations(&m_post);
+                        cell_out.copy_from_slice(&post);
+                    });
             }
 
             std::mem::swap(&mut self.f, &mut self.f_next);
@@ -362,8 +367,7 @@ impl CpuLbmSolver {
                 + 2.0 * (self.f[base + 3] + self.f[base + 6] + self.f[base + 7]))
                 / (1.0 - u_local).max(0.1);
             self.f[base + 1] = self.f[base + 3] + (2.0 / 3.0) * r * u_local;
-            self.f[base + 5] = self.f[base + 7]
-                - 0.5 * (self.f[base + 2] - self.f[base + 4])
+            self.f[base + 5] = self.f[base + 7] - 0.5 * (self.f[base + 2] - self.f[base + 4])
                 + (1.0 / 6.0) * r * u_local;
             self.f[base + 8] = self.f[base + 6]
                 + 0.5 * (self.f[base + 2] - self.f[base + 4])

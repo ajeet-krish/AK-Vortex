@@ -5,6 +5,10 @@
 //! and runtime figures are the legacy tool's measured Apple M5 numbers and are
 //! kept so estimates stay comparable across the two tools.
 
+use serde::Serialize;
+
+use crate::Dimension;
+
 /// Bytes per LBM node: nine distributions in two buffers plus auxiliary arrays.
 pub const BYTES_PER_NODE: u64 = 305;
 
@@ -49,10 +53,14 @@ pub fn validate_grid(
     let mut warnings = Vec::new();
 
     if nx < GRID_MIN || nx > GRID_MAX {
-        errors.push(format!("Grid width {nx} out of range [{GRID_MIN}, {GRID_MAX}]"));
+        errors.push(format!(
+            "Grid width {nx} out of range [{GRID_MIN}, {GRID_MAX}]"
+        ));
     }
     if ny < GRID_MIN || ny > GRID_MAX {
-        errors.push(format!("Grid height {ny} out of range [{GRID_MIN}, {GRID_MAX}]"));
+        errors.push(format!(
+            "Grid height {ny} out of range [{GRID_MIN}, {GRID_MAX}]"
+        ));
     }
     if max_steps < 1 || max_steps > 1_000_000 {
         errors.push(format!(
@@ -62,8 +70,7 @@ pub fn validate_grid(
 
     let total_nodes = u64::from(nx) * u64::from(ny);
     let estimated_memory_bytes = total_nodes * BYTES_PER_NODE;
-    let estimated_runtime_sec =
-        (total_nodes * max_steps) as f64 / NODE_STEPS_PER_SEC as f64;
+    let estimated_runtime_sec = (total_nodes * max_steps) as f64 / NODE_STEPS_PER_SEC as f64;
 
     let mut ram_percent = 0.0;
     if let Some(available) = available_ram_bytes {
@@ -232,6 +239,216 @@ pub fn format_runtime(seconds: f64) -> String {
     }
 }
 
+/// Solver backend category used by the resource estimator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstimateBackend {
+    GpuLbm,
+    CpuLbm,
+    GpuThermal,
+    CpuThermal,
+    CompressibleFvm,
+}
+
+impl EstimateBackend {
+    pub fn label(&self) -> &'static str {
+        match self {
+            EstimateBackend::GpuLbm => "gpu_lbm",
+            EstimateBackend::CpuLbm => "cpu_lbm",
+            EstimateBackend::GpuThermal => "gpu_thermal",
+            EstimateBackend::CpuThermal => "cpu_thermal",
+            EstimateBackend::CompressibleFvm => "compressible_fvm",
+        }
+    }
+
+    pub fn is_gpu(&self) -> bool {
+        matches!(self, EstimateBackend::GpuLbm | EstimateBackend::GpuThermal)
+    }
+}
+
+/// Fixed driver and runtime overhead that does not scale with the grid.
+/// The GPU figure is the observed wgpu/Metal working set of a small device
+/// plus the serialization buffers a run produces.
+pub const GPU_FIXED_OVERHEAD_BYTES: u64 = 128 * 1024 * 1024;
+pub const CPU_FIXED_OVERHEAD_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Peak memory estimate for one solver instance.
+///
+/// `bytes_per_node` covers every per-node allocation, including the host
+/// initialization copies that exist only during solver construction and the
+/// snapshot buffers materialized when telemetry is read. `estimated_bytes` is
+/// the peak to compare against the memory budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ResourceEstimate {
+    pub nx: u32,
+    pub ny: u32,
+    pub nz: u32,
+    pub cells: u64,
+    pub dimension: u8,
+    pub thermal: bool,
+    pub backend: EstimateBackend,
+    pub bytes_per_node: u64,
+    pub fixed_overhead_bytes: u64,
+    pub estimated_bytes: u64,
+}
+
+/// Per-node bytes for the 3D D3Q19 GPU solver, derived from the allocations in
+/// `GpuLbmSolver3D::try_new` and the per-step telemetry snapshot:
+/// two 19-direction f32 buffers (152), solid mask (4), bouzidi_q (4), macro
+/// buffer and staging copy (32), host mask and q (5), prev_speed (4),
+/// last_macro (16), one-time host init_f and solid_u32 (80), telemetry
+/// snapshot vectors (24). Thermal D3Q7 adds two g buffers (56), theta and its
+/// staging copy (8), and host init/read buffers (36).
+pub const GPU_3D_BYTES_PER_NODE: u64 = 321;
+pub const GPU_3D_THERMAL_BYTES_PER_NODE: u64 = 100;
+
+/// 2D D2Q9 GPU solver: two 9-direction buffers (72), solid (4), macro and
+/// staging (32), prev_speed (4), last_macro (16), host mask/init/solid copy
+/// (41), telemetry snapshot (29). Thermal adds f/g (112), solid (4), macro and
+/// staging (32), host arrays and snapshot (74).
+pub const GPU_2D_BYTES_PER_NODE: u64 = 198;
+pub const GPU_2D_THERMAL_BYTES_PER_NODE: u64 = 242;
+
+/// 2D CPU solver: f and f_next (72), macros and prev_speed (16), mask (1),
+/// snapshot vectors (25).
+pub const CPU_2D_BYTES_PER_NODE: u64 = 114;
+
+/// 3D CPU solver: f and f_next (152), macros and prev_speed (24), mask and
+/// bouzidi_q (5), snapshot vectors (25).
+pub const CPU_3D_BYTES_PER_NODE: u64 = 206;
+
+/// Compressible FVM solver: three conservative state arrays of five f32 (60),
+/// prev_speed (4), mask (1). Rounded up for scratch buffers.
+pub const COMPRESSIBLE_BYTES_PER_NODE: u64 = 72;
+
+/// Estimate peak memory for one solver instance. No allocation is performed.
+pub fn estimate_resources(
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    dimension: Dimension,
+    thermal: bool,
+    backend: EstimateBackend,
+) -> ResourceEstimate {
+    let cells = u64::from(nx) * u64::from(ny) * u64::from(nz.max(1));
+    let (bytes_per_node, fixed_overhead_bytes) = match backend {
+        EstimateBackend::GpuLbm => {
+            let base = match dimension {
+                Dimension::D2 => GPU_2D_BYTES_PER_NODE,
+                Dimension::D3 => {
+                    GPU_3D_BYTES_PER_NODE
+                        + if thermal {
+                            GPU_3D_THERMAL_BYTES_PER_NODE
+                        } else {
+                            0
+                        }
+                }
+            };
+            (base, GPU_FIXED_OVERHEAD_BYTES)
+        }
+        EstimateBackend::GpuThermal => (GPU_2D_THERMAL_BYTES_PER_NODE, GPU_FIXED_OVERHEAD_BYTES),
+        EstimateBackend::CpuLbm => {
+            let base = match dimension {
+                Dimension::D2 => CPU_2D_BYTES_PER_NODE,
+                Dimension::D3 => CPU_3D_BYTES_PER_NODE,
+            };
+            (base, CPU_FIXED_OVERHEAD_BYTES)
+        }
+        EstimateBackend::CpuThermal => (CPU_2D_BYTES_PER_NODE + 10, CPU_FIXED_OVERHEAD_BYTES),
+        EstimateBackend::CompressibleFvm => (COMPRESSIBLE_BYTES_PER_NODE, CPU_FIXED_OVERHEAD_BYTES),
+    };
+    let estimated_bytes = cells
+        .saturating_mul(bytes_per_node)
+        .saturating_add(fixed_overhead_bytes);
+    ResourceEstimate {
+        nx,
+        ny,
+        nz: nz.max(1),
+        cells,
+        dimension: match dimension {
+            Dimension::D2 => 2,
+            Dimension::D3 => 3,
+        },
+        thermal,
+        backend,
+        bytes_per_node,
+        fixed_overhead_bytes,
+        estimated_bytes,
+    }
+}
+
+/// Largest grid dimension along x that keeps the other two dimensions and fits
+/// `max_bytes`, or `None` if even a single row does not fit.
+pub fn max_nx_with_shape(est: &ResourceEstimate, max_bytes: u64) -> Option<u32> {
+    let usable = max_bytes.saturating_sub(est.fixed_overhead_bytes);
+    let per_slice = est
+        .bytes_per_node
+        .saturating_mul(u64::from(est.ny) * u64::from(est.nz));
+    if per_slice == 0 {
+        return None;
+    }
+    let nx = (usable / per_slice).min(u64::from(GRID_MAX)) as u32;
+    if nx == 0 {
+        None
+    } else {
+        Some(nx)
+    }
+}
+
+/// Scale the grid down uniformly until the estimate fits `max_bytes`.
+/// Returns `None` when no grid of at least 16 cells per dimension fits.
+pub fn fit_grid_to_budget(est: &ResourceEstimate, max_bytes: u64) -> Option<(u32, u32, u32)> {
+    if est.estimated_bytes <= max_bytes {
+        return Some((est.nx, est.ny, est.nz));
+    }
+    let usable = max_bytes.saturating_sub(est.fixed_overhead_bytes);
+    if usable == 0 || est.bytes_per_node == 0 {
+        return None;
+    }
+    let max_cells = usable / est.bytes_per_node;
+    let cell_ratio = max_cells as f64 / est.cells.max(1) as f64;
+    let scale = if est.dimension == 2 {
+        cell_ratio.sqrt()
+    } else {
+        cell_ratio.cbrt()
+    };
+    let mut nx = ((est.nx as f64) * scale).floor() as u32;
+    let mut ny = ((est.ny as f64) * scale).floor() as u32;
+    let mut nz = if est.dimension == 3 {
+        ((est.nz as f64) * scale).floor() as u32
+    } else {
+        1
+    };
+    nx = nx.max(16);
+    ny = ny.max(16);
+    nz = nz.max(16).min(est.nz);
+
+    let fits = |a: u32, b: u32, c: u32| -> bool {
+        let cells = u64::from(a) * u64::from(b) * u64::from(c);
+        cells
+            .saturating_mul(est.bytes_per_node)
+            .saturating_add(est.fixed_overhead_bytes)
+            <= max_bytes
+    };
+    // Shrink the largest dimension until the estimate is under budget.
+    loop {
+        if fits(nx, ny, nz) {
+            return Some((nx, ny, nz));
+        }
+        if nx <= 16 && ny <= 16 && nz <= 16 {
+            return None;
+        }
+        let mx = nx.max(ny).max(nz);
+        if nx == mx && nx > 16 {
+            nx -= 1;
+        } else if ny == mx && ny > 16 {
+            ny -= 1;
+        } else if nz > 16 {
+            nz -= 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,7 +485,10 @@ mod tests {
         assert_eq!(grid_for_quality(100, 50, QualityLevel::Draft), (48, 32));
         assert_eq!(grid_for_quality(100, 50, QualityLevel::Standard), (96, 48));
         assert_eq!(grid_for_quality(100, 50, QualityLevel::Ultra), (304, 144));
-        assert_eq!(grid_for_quality(4000, 4000, QualityLevel::Ultra), (4096, 4096));
+        assert_eq!(
+            grid_for_quality(4000, 4000, QualityLevel::Ultra),
+            (4096, 4096)
+        );
     }
 
     #[test]

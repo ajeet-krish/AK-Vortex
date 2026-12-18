@@ -1,7 +1,12 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
 use bytemuck::{Pod, Zeroable};
 use vortex_ir::{FieldSnapshot, SolverTelemetry};
 use wgpu::util::DeviceExt;
 
+use crate::budget::{PacingState, ProgressCallback, RunBudget};
 use crate::config::{CaseMode, LbmConfig};
 use crate::lattice::{feq, MrtParams, NUM_DIRS};
 
@@ -33,6 +38,9 @@ pub struct GpuLbmSolver {
     ping: bool,
     prev_speed: Vec<f32>,
     last_macro: Vec<[f32; 4]>,
+    budget: RunBudget,
+    pacing: PacingState,
+    progress: Option<ProgressCallback>,
 }
 
 fn gpu_parity_verified() -> bool {
@@ -45,16 +53,32 @@ fn gpu_parity_verified() -> bool {
 
 impl GpuLbmSolver {
     pub fn try_new(config: LbmConfig) -> Option<Self> {
+        let budget = RunBudget::from_env().unwrap_or_else(|e| {
+            eprintln!("vortex-lbm: ignoring invalid budget configuration: {e}");
+            RunBudget::default()
+        });
+        Self::try_new_with_budget(config, budget)
+    }
+
+    pub fn try_new_with_budget(config: LbmConfig, budget: RunBudget) -> Option<Self> {
         // The WGSL kernel does not implement Smagorinsky LES or the CPU's
         // zero-gradient east outflow. Decline those cases so LbmEngine
         // falls back to the validated CPU solver instead of silently
         // producing different physics.
-        if !gpu_parity_verified() || config.use_les || config.mode == crate::config::CaseMode::ChannelFlow {
+        if !gpu_parity_verified()
+            || config.use_les
+            || config.mode == crate::config::CaseMode::ChannelFlow
+        {
             return None;
         }
         let instance = wgpu::Instance::default();
+        let power_preference = if budget.wants_low_power_adapter() {
+            wgpu::PowerPreference::LowPower
+        } else {
+            wgpu::PowerPreference::HighPerformance
+        };
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference,
             compatible_surface: None,
             force_fallback_adapter: false,
         }))?;
@@ -250,6 +274,7 @@ impl GpuLbmSolver {
         let bind_group_a_to_b = make_bg("bg-a-to-b", &f_a, &f_b);
         let bind_group_b_to_a = make_bg("bg-b-to-a", &f_b, &f_a);
 
+        let pacing = PacingState::new(budget.duty(), budget.batch_target_ms);
         Some(Self {
             config,
             step: 0,
@@ -265,6 +290,9 @@ impl GpuLbmSolver {
             ping: true,
             prev_speed: vec![0.0f32; n_cells],
             last_macro,
+            budget,
+            pacing,
+            progress: None,
         })
     }
 
@@ -272,33 +300,87 @@ impl GpuLbmSolver {
         &self.backend_name
     }
 
+    /// Replace the run budget. Resets the measured batch size.
+    pub fn set_budget(&mut self, budget: RunBudget) {
+        self.pacing = PacingState::new(budget.duty(), budget.batch_target_ms);
+        self.budget = budget;
+    }
+
+    pub fn budget(&self) -> &RunBudget {
+        &self.budget
+    }
+
+    pub fn cancel_token(&self) -> Arc<AtomicBool> {
+        self.budget.cancel.clone()
+    }
+
+    pub fn request_cancel(&self) {
+        self.budget.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn clear_cancel(&self) {
+        self.budget.cancel.store(false, Ordering::Relaxed);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.budget.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Called once per completed GPU batch with the absolute step count.
+    pub fn set_progress(&mut self, callback: ProgressCallback) {
+        self.progress = Some(callback);
+    }
+
     pub fn step(&mut self, n_steps: u32) -> SolverTelemetry {
         let wg_x = self.config.nx.div_ceil(16);
         let wg_y = self.config.ny.div_ceil(16);
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("lbm-step-encoder"),
-            });
-
-        for _ in 0..n_steps {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("lbm-pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            if self.ping {
-                pass.set_bind_group(0, &self.bind_group_a_to_b, &[]);
-            } else {
-                pass.set_bind_group(0, &self.bind_group_b_to_a, &[]);
+        let mut remaining = n_steps;
+        while remaining > 0 {
+            if self.cancelled() {
+                break;
             }
-            pass.dispatch_workgroups(wg_x, wg_y, 1);
-            self.ping = !self.ping;
-            self.step += 1;
+            let batch = self.pacing.passes_for_next_batch(remaining);
+            let t0 = Instant::now();
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("lbm-step-encoder"),
+                });
+            for _ in 0..batch {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("lbm-pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                if self.ping {
+                    pass.set_bind_group(0, &self.bind_group_a_to_b, &[]);
+                } else {
+                    pass.set_bind_group(0, &self.bind_group_b_to_a, &[]);
+                }
+                pass.dispatch_workgroups(wg_x, wg_y, 1);
+                self.ping = !self.ping;
+                self.step += 1;
+            }
+            self.queue.submit(Some(encoder.finish()));
+            self.device.poll(wgpu::Maintain::Wait);
+            self.pacing.observe(t0.elapsed(), batch);
+            if let Some(cb) = &self.progress {
+                cb(self.step);
+            }
+            remaining -= batch;
+            if self.cancelled() {
+                break;
+            }
+            self.pacing.sleep_pending(&self.budget.cancel);
         }
 
         let macro_bytes = (self.last_macro.len() * std::mem::size_of::<[f32; 4]>()) as u64;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lbm-read-encoder"),
+            });
         encoder.copy_buffer_to_buffer(&self.macro_buffer, 0, &self.staging_buffer, 0, macro_bytes);
         self.queue.submit(Some(encoder.finish()));
 

@@ -1,0 +1,198 @@
+# AK-Vortex agent usage
+
+The CLI is designed to be driven by an agent: one reviewable input file, one
+bounded JSON object on stdout, artifacts on disk, stable exit codes, and a
+preflight that refuses work before it allocates memory.
+
+## The loop
+
+```bash
+vortex capabilities --json     # learn commands, exit codes, limits (one small call)
+vortex inspect job.json --json # counts, ranges, names only
+vortex validate job.json --json
+vortex plan job.json --json    # verdict: fits | over_budget | unsupported, plus hint
+vortex run job.json --json     # writes runs/<run_id>/, prints result.json object
+vortex result <run_id> --json  # bounded summary without rerunning
+```
+
+No interactive prompts, no spinners, no colors, no solver logs on stdout.
+Solver logs and progress go to `runs/<run_id>/logs/solver.log`. Control
+commands keep stdout under 2 KB (enforced by an integration test); detail is
+opt-in with `--detail full` or by reading files.
+
+## One reviewable input: job.json
+
+```json
+{
+  "schema_version": "1",
+  "id": "sphere3d_re100_demo",
+  "name": "3D Sphere Re=100 demo job",
+  "case": "../cases/3d_sphere_re100.json",
+  "analysis": "lbm",
+  "steps": 500,
+  "timeout_secs": 300,
+  "budget": {
+    "backend": "auto",
+    "gpu_duty": 0.6,
+    "max_threads": 4,
+    "unthrottled": false
+  }
+}
+```
+
+`case` is a path relative to the job file, or an inline case object. A legacy
+`case.json` is accepted anywhere a job is accepted. Full field list:
+`schema/job-v1.schema.json`; result shape: `schema/result-v1.schema.json`.
+Unknown keys are rejected with the field name in the error.
+
+## Exit codes and errors
+
+| Code | Name | Meaning |
+| ---: | :--- | :--- |
+| 0 | ok | completed |
+| 1 | error | unclassified or legacy command failure |
+| 2 | invalid_input | bad args, invalid job/case, output exists without `--force` |
+| 3 | diverged | solver diverged, partial snapshot written |
+| 4 | resource_refused | over memory cap, GPU lock busy, output owned by live job |
+| 5 | cancelled | SIGINT, SIGTERM or `--timeout-secs` |
+
+With `--json`, failures print one object on stdout and the same exit code:
+
+```json
+{"error":{"code":"over_budget","message":"estimated peak 15.0 GB exceeds memory cap 2.5 GB","hint":"reduce grid to 342x301x75; or raise --max-mem","exit_code":4}}
+```
+
+`over_budget` hints always name the largest grid that fits. `validate` returns
+`{"valid":false,"errors":[{"code","message","field","hint"}]}`.
+
+## Plan before compute
+
+```bash
+vortex plan cases/3d_sphere_re100.json --json
+vortex plan cases/3d_gt_wing_v4_high_load_gurney_yaw5_refined.json --json  # exit 4
+vortex plan job.json --json --backend cpu --max-mem 1G
+```
+
+`plan` never allocates solver buffers or requests a GPU device. Verdicts:
+`fits` (exit 0), `over_budget` (exit 4, includes `suggested_grid` and
+`largest_nx_same_shape`), `unsupported` (exit 2, e.g. `analysis` is not
+`lbm` or `thermal`).
+
+## Run
+
+```bash
+vortex run examples/job_3d_sphere_re100.json --json
+vortex run cases/3d_sphere_re100.json --steps 500 --out runs/my_run --json
+vortex run job.json --json --unthrottled          # full speed
+vortex run job.json --json --detach               # spawn, print {run_id, pid, output_dir}
+vortex run job.json --json --wait                 # queue behind a GPU job
+vortex run job.json --json --timeout-secs 60      # clean stop, exit 5
+```
+
+Every run directory contains:
+
+```text
+runs/<run_id>/
+  job.json        resolved job (inline case, steps, budget, timeout)
+  result.json     status, exit_code, backend, steps, timings, residual, cd/cl,
+                  peak_rss_bytes, budget, warnings, outputs, log_file
+  manifest.json   job_id, pid, status, started/updated, budget (live ownership)
+  logs/solver.log progress and solver messages
+  snapshot_*      field artifacts for the case
+```
+
+The same directory is the final stdout object when `--json` is passed.
+`run` refuses a directory owned by a live job (exit 4 `output_busy`) and
+refuses a directory that already contains a finished run unless `--force`
+(exit 2 `output_exists`). Run ids are `<case_token>-<unix_secs>-<pid>`, so two
+jobs never collide.
+
+## Read results
+
+```bash
+vortex result <run_id> --json       # bounded summary
+vortex result runs/<run_id>         # human summary
+vortex result <run_id> --detail full
+```
+
+`result` resolves a run id, a run directory, or a path to `result.json`. It
+never reruns anything.
+
+## Four jobs under budget (batch)
+
+```json
+{
+  "schema_version": "1",
+  "jobs": ["job_a.json", "job_b.json", "job_c.json", "job_d.json"],
+  "budget": {"backend": "auto", "gpu_duty": 0.6, "max_memory_fraction": 0.6}
+}
+```
+
+```bash
+vortex batch batch.json --json --out-root runs --wait
+```
+
+Jobs run sequentially so only one GPU job runs at a time. Events are written
+to `<out-root>/<batch_id>-events.jsonl` (`batch_started`, `job_started`,
+`job_finished`, `batch_summary`). Without `--json` the events are also printed
+as JSONL on stdout. Each job directory is `<out-root>/<job_file_stem>-<batch_suffix>-<index>/`.
+Continue-through-failures: the batch runs every job and the exit code is the
+first failing job's exit code (0 if all pass).
+
+## Budget and politeness
+
+Defaults: GPU duty 0.60, 30 ms batches, CPU threads = physical cores minus one,
+memory cap = 60 percent of available RAM, backend auto (CPU for 2D LBM, GPU for
+3D LBM). See `docs/HARDWARE_BUDGET.md`.
+
+| Flag | Effect |
+| :--- | :--- |
+| `--unthrottled` | duty 1.0, high-performance adapter, no pacing sleeps |
+| `--gpu-duty F` | busy fraction in [0.05, 1.0] |
+| `--batch-target-ms N` | target wall time of one GPU submission batch (1 to 1000) |
+| `--threads N` | CPU pool size |
+| `--backend auto\|cpu\|gpu\|low-power` | backend policy (`--cpu` / `--gpu` are aliases) |
+| `--max-mem 2G` or `--max-mem 60%` | explicit memory cap |
+| `--wait` | wait for the per-user GPU lock instead of failing fast |
+
+Configuration also comes from `./vortex.toml` and `VORTEX_GPU_DUTY`,
+`VORTEX_BATCH_MS`, `VORTEX_THREADS`, `VORTEX_MAX_MEM`, `VORTEX_BACKEND`.
+Precedence: defaults, vortex.toml, env, job budget, CLI flags.
+
+## Clean old runs
+
+```bash
+vortex clean --json                  # dry run, lists candidates
+vortex clean --keep 20 --json        # dry run, keep newest 20
+vortex clean --keep 20 --yes --json  # delete the rest
+```
+
+`clean` only touches directories under the runs root that contain
+`manifest.json`, `result.json` or `job.json`, skips directories owned by a live
+PID, and prints at most 50 candidate names.
+
+## Recipes
+
+- "What can this tool do?" -> `vortex capabilities --json`.
+- "Point me at a case" -> `vortex inspect <case.json> --json`, then
+  `vortex validate`, then `vortex plan`. If `plan` says `over_budget`, rerun
+  with the grid from `suggested_grid` or pass `--max-mem`.
+- "Run this case now" -> `vortex run <case.json> --steps 500 --json`. The
+  stdout object is the result; artifacts are in `output_dir`.
+- "Run four jobs under budget" -> write `batch.json`, run
+  `vortex batch batch.json --json`, read `events_file` if a job failed.
+- "Read the last result" -> `vortex result <run_id> --json`; the full record
+  is `result.json` in `output_dir`.
+- "Stop a run safely" -> SIGINT or `--timeout-secs`. Status is `cancelled`,
+  exit 5, partial snapshot kept.
+- "My run diverged" -> exit 3; check `result.json` `max_speed`/`residual`,
+  lower `--steps` or resolution; see `docs/HARDWARE_BUDGET.md` for caps.
+
+## Library API (Rust)
+
+`vortex_lbm` exports the same budget layer for Rust callers:
+`RunBudget`, `RunBackend`, `PacingState`, `estimate_case_resources`,
+`effective_threads`, `build_cpu_pool`, `GpuLock`, `RunSummary`, plus
+`LbmEngine::from_case_with_budget` / `LbmEngine3D::from_case_with_budget` and
+`try_new_with_budget` on the GPU solvers. `vortex_ir::grid` owns
+`estimate_resources`, `fit_grid_to_budget` and `max_nx_with_shape`.

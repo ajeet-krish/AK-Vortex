@@ -1,0 +1,15 @@
+{
+  "schema_version": "1",
+  "id": "sphere3d_re100_demo",
+  "name": "3D Sphere Re=100 demo job",
+  "case": "../cases/3d_sphere_re100.json",
+  "analysis": "lbm",
+  "steps": 500,
+  "timeout_secs": 300,
+  "budget": {
+    "backend": "auto",
+    "gpu_duty": 0.6,
+    "max_threads": 4,
+    "unthrottled": false
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ajeet-krish/AK-Vortex/schema/result-v1.schema.json",
+  "title": "AK-Vortex result.json (schema_version 1)",
+  "type": "object",
+  "required": [
+    "job_id",
+    "case_id",
+    "status",
+    "exit_code",
+    "backend",
+    "dimension",
+    "grid",
+    "steps_requested",
+    "steps_completed",
+    "elapsed_ms",
+    "steps_per_sec",
+    "max_speed",
+    "residual",
+    "cd",
+    "cl",
+    "diverged",
+    "cancelled",
+    "output_dir",
+    "budget"
+  ],
+  "properties": {
+    "job_id": { "type": "string", "description": "Unique run id: <case_token>-<unix_secs>-<pid>." },
+    "case_id": { "type": "string" },
+    "status": { "type": "string", "enum": ["ok", "diverged", "cancelled", "error"] },
+    "exit_code": {
+      "type": "integer",
+      "enum": [0, 1, 2, 3, 4, 5],
+      "description": "0 ok, 1 error, 2 invalid input, 3 diverged, 4 resource refused, 5 cancelled."
+    },
+    "backend": { "type": "string" },
+    "dimension": { "type": "integer", "enum": [2, 3] },
+    "grid": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "integer", "minimum": 1 }
+    },
+    "steps_requested": { "type": "integer", "minimum": 1 },
+    "steps_completed": { "type": "integer", "minimum": 0 },
+    "elapsed_ms": { "type": "integer", "minimum": 0 },
+    "steps_per_sec": { "type": "number", "minimum": 0 },
+    "max_speed": { "type": "number" },
+    "residual": { "type": "number" },
+    "cd": { "type": "number" },
+    "cl": { "type": "number" },
+    "diverged": { "type": "boolean" },
+    "cancelled": { "type": "boolean" },
+    "output_dir": { "type": "string" },
+    "budget": {
+      "type": "object",
+      "required": [
+        "gpu_duty",
+        "batch_target_ms",
+        "max_threads",
+        "effective_threads",
+        "max_memory_fraction",
+        "max_memory_bytes",
+        "backend",
+        "unthrottled"
+      ],
+      "properties": {
+        "gpu_duty": { "type": "number" },
+        "batch_target_ms": { "type": "integer" },
+        "max_threads": { "type": "integer" },
+        "effective_threads": { "type": "integer" },
+        "max_memory_fraction": { "type": "number" },
+        "max_memory_bytes": { "type": "integer" },
+        "backend": { "type": "string" },
+        "unthrottled": { "type": "boolean" }
+      }
+    },
+    "peak_rss_bytes": { "type": ["integer", "null"] },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "outputs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Files written next to result.json, relative to output_dir."
+    },
+    "log_file": { "type": "string" },
+    "timed_out": { "type": "boolean" },
+    "job_file": { "type": "string" },
+    "started_unix": { "type": "integer" }
+  }
+}

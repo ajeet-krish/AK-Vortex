@@ -13,3 +13,7 @@ vortex-lbm = { path = "../vortex-lbm" }
 vortex-compressible = { path = "../vortex-compressible" }
 serde.workspace = true
 serde_json.workspace = true
+rayon.workspace = true
+sysinfo = "0.31"
+libc = "0.2"
+signal-hook-registry = "1.4"

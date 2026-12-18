@@ -26,3 +26,6 @@ target/
 # Web SPA dependencies
 web/node_modules/
 web/.vite/
+
+# Agent run artifacts (runs/<run_id>/)
+runs/

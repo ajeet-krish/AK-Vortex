@@ -1,15 +1,28 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
 use bytemuck::{Pod, Zeroable};
 use rayon::prelude::*;
 use vortex_ir::CaseDocument;
 use wgpu::util::DeviceExt;
+
+use crate::budget::{PacingState, ProgressCallback, RunBudget};
 
 use crate::config::LbmConfig;
 
 pub const D2Q9_CX: [i32; 9] = [0, 1, 0, -1, 0, 1, -1, -1, 1];
 pub const D2Q9_CY: [i32; 9] = [0, 0, 1, 0, -1, 1, 1, -1, -1];
 pub const D2Q9_W: [f32; 9] = [
-    4.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0,
-    1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0, 1.0 / 36.0,
+    4.0 / 9.0,
+    1.0 / 9.0,
+    1.0 / 9.0,
+    1.0 / 9.0,
+    1.0 / 9.0,
+    1.0 / 36.0,
+    1.0 / 36.0,
+    1.0 / 36.0,
+    1.0 / 36.0,
 ];
 pub const D2Q9_OPP: [usize; 9] = [0, 3, 4, 1, 2, 7, 8, 5, 6];
 pub const D2Q5_CX: [i32; 5] = [0, 1, 0, -1, 0];
@@ -149,10 +162,15 @@ pub struct CpuThermalSolver2D {
     pub step: u64,
     pub diverged: bool,
     prev_speed: Vec<f32>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl CpuThermalSolver2D {
     pub fn new(config: ThermalConfig2D) -> Self {
+        Self::new_with_cancel(config, Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn new_with_cancel(config: ThermalConfig2D, cancel: Arc<AtomicBool>) -> Self {
         let n = config.ncells();
         let mut f = vec![0.0f32; n * 9];
         let g = vec![0.0f32; n * 5];
@@ -183,12 +201,25 @@ impl CpuThermalSolver2D {
             step: 0,
             diverged: false,
             prev_speed,
+            cancel,
         }
+    }
+
+    pub fn request_cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn clear_cancel(&self) {
+        self.cancel.store(false, Ordering::Relaxed);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
     }
 
     pub fn step(&mut self, n_steps: u32) -> ThermalSnapshot2D {
         for _ in 0..n_steps {
-            if self.diverged {
+            if self.diverged || self.cancel.load(Ordering::Relaxed) {
                 break;
             }
             self.step_once();
@@ -412,7 +443,6 @@ impl CpuThermalSolver2D {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // 3D passive scalar thermal configuration (D3Q7, forced external flow)
 // ---------------------------------------------------------------------------
@@ -439,7 +469,12 @@ pub struct ThermalConfig3D {
 }
 
 impl ThermalConfig3D {
-    pub fn from_case(case: &CaseDocument, tau_momentum: f32, u_inflow: f32, char_length_cells: f32) -> Result<Self, String> {
+    pub fn from_case(
+        case: &CaseDocument,
+        tau_momentum: f32,
+        u_inflow: f32,
+        char_length_cells: f32,
+    ) -> Result<Self, String> {
         let t = case.thermal.as_ref().ok_or("case has no thermal block")?;
         let nx = case.grid.nx.max(16);
         let ny = case.grid.ny.max(16);
@@ -448,7 +483,9 @@ impl ThermalConfig3D {
         let dy = case.grid.ly / ny as f64;
         let dz = case.grid.lz / nz as f64;
         if (dx - dy).abs() > 1e-9 * dx.max(dy) || (dx - dz).abs() > 1e-9 * dx.max(dz) {
-            return Err(format!("thermal 3D requires cubic cells, dx={dx} dy={dy} dz={dz}"));
+            return Err(format!(
+                "thermal 3D requires cubic cells, dx={dx} dy={dy} dz={dz}"
+            ));
         }
         let u_phys = t.u_phys.max(1e-9);
         let dt = u_inflow as f64 * dx / u_phys;
@@ -457,7 +494,8 @@ impl ThermalConfig3D {
         let tau_t = (0.5 + 4.0 * alpha_lat).max(0.505) as f32;
         let delta_t_ref = (t.wall_temp - t.ambient_temp).abs().max(1e-6);
         let theta_wall = ((t.wall_temp - t.ambient_temp) / delta_t_ref) as f32;
-        let theta_inlet = ((t.inlet_temp.unwrap_or(t.ambient_temp) - t.ambient_temp) / delta_t_ref) as f32;
+        let theta_inlet =
+            ((t.inlet_temp.unwrap_or(t.ambient_temp) - t.ambient_temp) / delta_t_ref) as f32;
         let mut buoyancy = [0.0f32; 3];
         for d in 0..3 {
             buoyancy[d] = (-t.gravity[d] * t.beta * t.delta_t_ref * dt * dt / dx) as f32;
@@ -524,13 +562,29 @@ pub struct GpuThermalSolver2D {
     ping: bool,
     last_macro: Vec<[f32; 4]>,
     prev_speed: Vec<f32>,
+    budget: RunBudget,
+    pacing: PacingState,
+    progress: Option<ProgressCallback>,
 }
 
 impl GpuThermalSolver2D {
     pub fn try_new(config: ThermalConfig2D) -> Option<Self> {
+        let budget = RunBudget::from_env().unwrap_or_else(|e| {
+            eprintln!("vortex-lbm: ignoring invalid budget configuration: {e}");
+            RunBudget::default()
+        });
+        Self::try_new_with_budget(config, budget)
+    }
+
+    pub fn try_new_with_budget(config: ThermalConfig2D, budget: RunBudget) -> Option<Self> {
         let instance = wgpu::Instance::default();
+        let power_preference = if budget.wants_low_power_adapter() {
+            wgpu::PowerPreference::LowPower
+        } else {
+            wgpu::PowerPreference::HighPerformance
+        };
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference,
             compatible_surface: None,
             force_fallback_adapter: false,
         }))?;
@@ -538,7 +592,8 @@ impl GpuThermalSolver2D {
         let backend_name = format!("GPU-THERMAL-2D ({:?})", info.backend);
         let adapter_limits = adapter.limits();
         let mut required_limits = wgpu::Limits::default();
-        required_limits.max_storage_buffer_binding_size = adapter_limits.max_storage_buffer_binding_size;
+        required_limits.max_storage_buffer_binding_size =
+            adapter_limits.max_storage_buffer_binding_size;
         required_limits.max_buffer_size = adapter_limits.max_buffer_size;
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
@@ -628,13 +683,76 @@ impl GpuThermalSolver2D {
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("thermal2d-bgl"),
             entries: &[
-                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 4, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 5, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
-                wgpu::BindGroupLayoutEntry { binding: 6, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: false },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -650,23 +768,46 @@ impl GpuThermalSolver2D {
             compilation_options: Default::default(),
             cache: None,
         });
-        let make_bg = |label, fi: &wgpu::Buffer, fo: &wgpu::Buffer, gi: &wgpu::Buffer, go: &wgpu::Buffer| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: params_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: fi.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: fo.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: gi.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: go.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: solid_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: macro_buffer.as_entire_binding() },
-                ],
-            })
-        };
+        let make_bg =
+            |label, fi: &wgpu::Buffer, fo: &wgpu::Buffer, gi: &wgpu::Buffer, go: &wgpu::Buffer| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: params_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: fi.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: fo.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: gi.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: go.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: solid_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: macro_buffer.as_entire_binding(),
+                        },
+                    ],
+                })
+            };
         let bg_a_to_b = make_bg("thermal2d-a-to-b", &f_a, &f_b, &g_a, &g_b);
         let bg_b_to_a = make_bg("thermal2d-b-to-a", &f_b, &f_a, &g_b, &g_a);
+        let pacing = PacingState::new(budget.duty(), budget.batch_target_ms);
         Some(Self {
             config,
             step: 0,
@@ -682,11 +823,36 @@ impl GpuThermalSolver2D {
             ping: true,
             last_macro,
             prev_speed: vec![0.0f32; n],
+            budget,
+            pacing,
+            progress: None,
         })
     }
 
     pub fn backend_label(&self) -> &str {
         &self.backend_name
+    }
+
+    /// Replace the run budget. Resets the measured batch size.
+    pub fn set_budget(&mut self, budget: RunBudget) {
+        self.pacing = PacingState::new(budget.duty(), budget.batch_target_ms);
+        self.budget = budget;
+    }
+
+    pub fn cancel_token(&self) -> Arc<AtomicBool> {
+        self.budget.cancel.clone()
+    }
+
+    pub fn request_cancel(&self) {
+        self.budget.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.budget.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn set_progress(&mut self, callback: ProgressCallback) {
+        self.progress = Some(callback);
     }
 
     pub fn step(&mut self, n_steps: u32) -> ThermalSnapshot2D {
@@ -695,25 +861,51 @@ impl GpuThermalSolver2D {
         }
         let wg_x = self.config.nx.div_ceil(16);
         let wg_y = self.config.ny.div_ceil(16);
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("thermal2d-encoder"),
-        });
-        for _ in 0..n_steps {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("thermal2d-pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            if self.ping {
-                pass.set_bind_group(0, &self.bg_a_to_b, &[]);
-            } else {
-                pass.set_bind_group(0, &self.bg_b_to_a, &[]);
+        let mut remaining = n_steps;
+        while remaining > 0 {
+            if self.cancelled() {
+                break;
             }
-            pass.dispatch_workgroups(wg_x, wg_y, 1);
-            self.ping = !self.ping;
-            self.step += 1;
+            let batch = self.pacing.passes_for_next_batch(remaining);
+            let t0 = Instant::now();
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("thermal2d-encoder"),
+                });
+            for _ in 0..batch {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("thermal2d-pass"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                if self.ping {
+                    pass.set_bind_group(0, &self.bg_a_to_b, &[]);
+                } else {
+                    pass.set_bind_group(0, &self.bg_b_to_a, &[]);
+                }
+                pass.dispatch_workgroups(wg_x, wg_y, 1);
+                self.ping = !self.ping;
+                self.step += 1;
+            }
+            self.queue.submit(Some(encoder.finish()));
+            self.device.poll(wgpu::Maintain::Wait);
+            self.pacing.observe(t0.elapsed(), batch);
+            if let Some(cb) = &self.progress {
+                cb(self.step);
+            }
+            remaining -= batch;
+            if self.cancelled() {
+                break;
+            }
+            self.pacing.sleep_pending(&self.budget.cancel);
         }
         let macro_bytes = (self.last_macro.len() * std::mem::size_of::<[f32; 4]>()) as u64;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("thermal2d-read-encoder"),
+            });
         encoder.copy_buffer_to_buffer(&self.macro_buffer, 0, &self.staging_buffer, 0, macro_bytes);
         self.queue.submit(Some(encoder.finish()));
         let slice = self.staging_buffer.slice(..);
@@ -777,7 +969,11 @@ impl GpuThermalSolver2D {
                 max_speed = max_speed.max(spd);
                 max_theta = max_theta.max(m[3]);
             } else {
-                theta[idx] = if self.config.wall_fixed { self.config.theta_wall } else { m[3] };
+                theta[idx] = if self.config.wall_fixed {
+                    self.config.theta_wall
+                } else {
+                    m[3]
+                };
             }
         }
         ThermalSnapshot2D {
@@ -799,7 +995,13 @@ impl GpuThermalSolver2D {
 mod tests {
     use super::*;
 
-    fn test_config(nx: u32, ny: u32, axisymmetric: bool, forced: bool, open: bool) -> ThermalConfig2D {
+    fn test_config(
+        nx: u32,
+        ny: u32,
+        axisymmetric: bool,
+        forced: bool,
+        open: bool,
+    ) -> ThermalConfig2D {
         let n = (nx * ny) as usize;
         let mut solid = vec![0u8; n];
         if forced {
@@ -855,7 +1057,11 @@ mod tests {
         let snap = solver.step(400);
         let vmax = snap.v.iter().copied().fold(0.0f32, f32::max);
         assert!(vmax > 1e-4, "expected upward buoyant flow, vmax={vmax}");
-        assert!(snap.max_theta > 0.05, "expected heat in fluid, max_theta={}", snap.max_theta);
+        assert!(
+            snap.max_theta > 0.05,
+            "expected heat in fluid, max_theta={}",
+            snap.max_theta
+        );
     }
 
     #[test]
@@ -871,6 +1077,9 @@ mod tests {
             upstream += snap.theta[y * nx + 8];
             downstream += snap.theta[y * nx + 50];
         }
-        assert!(downstream > upstream * 1.2 + 1e-4, "upstream={upstream} downstream={downstream}");
+        assert!(
+            downstream > upstream * 1.2 + 1e-4,
+            "upstream={upstream} downstream={downstream}"
+        );
     }
 }

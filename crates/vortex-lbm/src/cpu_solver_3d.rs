@@ -28,6 +28,11 @@ pub struct CpuLbmSolver3D {
 
 impl CpuLbmSolver3D {
     pub fn new(config: LbmConfig3D) -> Self {
+        Self::new_with_cancel(config, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// Build a CPU solver sharing the caller's cancellation flag.
+    pub fn new_with_cancel(config: LbmConfig3D, cancel_flag: Arc<AtomicBool>) -> Self {
         let n_cells = (config.nx as usize) * (config.ny as usize) * (config.nz as usize);
         let mut f = vec![0.0f32; n_cells * NUM_DIRS_3D];
         let mut u = vec![0.0f32; n_cells];
@@ -67,8 +72,16 @@ impl CpuLbmSolver3D {
             speed,
             last_cd: 0.0,
             last_cl: 0.0,
-            cancel_flag: Arc::new(AtomicBool::new(false)),
+            cancel_flag,
         }
+    }
+
+    pub fn cancel_token(&self) -> Arc<AtomicBool> {
+        self.cancel_flag.clone()
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
     }
 
     pub fn request_cancel(&self) {
@@ -185,12 +198,7 @@ impl CpuLbmSolver3D {
                         if sy >= ny as i32 {
                             pop[i] = f_in[OPPOSITE3[i] * n_cells + idx]
                                 + 6.0 * WEIGHTS3[i] * (CX3[i] as f32) * u_in;
-                        } else if sx < 0
-                            || sx >= nx as i32
-                            || sy < 0
-                            || sz < 0
-                            || sz >= nz as i32
-                        {
+                        } else if sx < 0 || sx >= nx as i32 || sy < 0 || sz < 0 || sz >= nz as i32 {
                             pop[i] = f_in[OPPOSITE3[i] * n_cells + idx];
                         } else {
                             let sidx = ((sz as usize) * ny + (sy as usize)) * nx + (sx as usize);
@@ -211,10 +219,11 @@ impl CpuLbmSolver3D {
                                             + (fx as usize);
                                         if solid[fidx] == 0 {
                                             if q < 0.5 {
-                                                pop[i] = (2.0 * q * f_in[OPPOSITE3[i] * n_cells + idx]
-                                                    + (1.0 - 2.0 * q)
-                                                        * f_in[OPPOSITE3[i] * n_cells + fidx])
-                                                    .max(0.0);
+                                                pop[i] =
+                                                    (2.0 * q * f_in[OPPOSITE3[i] * n_cells + idx]
+                                                        + (1.0 - 2.0 * q)
+                                                            * f_in[OPPOSITE3[i] * n_cells + fidx])
+                                                        .max(0.0);
                                             } else {
                                                 pop[i] = ((0.5 / q)
                                                     * f_in[OPPOSITE3[i] * n_cells + idx]
@@ -369,8 +378,7 @@ impl CpuLbmSolver3D {
                         .sqrt();
                     0.5 * (tau
                         + (tau * tau
-                            + 18.0 * std::f32::consts::SQRT_2 * cs * cs * pi_norm
-                                / r.max(1e-6))
+                            + 18.0 * std::f32::consts::SQRT_2 * cs * cs * pi_norm / r.max(1e-6))
                         .sqrt())
                 } else {
                     tau
@@ -444,8 +452,7 @@ impl CpuLbmSolver3D {
                             && tz >= 0
                             && tz < nz as i32
                         {
-                            let nidx =
-                                ((tz as usize) * ny + (ty as usize)) * nx + (tx as usize);
+                            let nidx = ((tz as usize) * ny + (ty as usize)) * nx + (tx as usize);
                             if solid[nidx] != 0 {
                                 let f_post = self.f[i * n_cells + idx] as f64;
                                 fx += 2.0 * f_post * (CX3[i] as f64);
@@ -457,9 +464,8 @@ impl CpuLbmSolver3D {
             }
         }
 
-        let dyn_p = 0.5
-            * (self.config.u_inflow as f64).powi(2)
-            * (self.config.ref_area as f64).max(1.0);
+        let dyn_p =
+            0.5 * (self.config.u_inflow as f64).powi(2) * (self.config.ref_area as f64).max(1.0);
         self.last_cd = (fx / dyn_p) as f32;
         self.last_cl = (fy / dyn_p) as f32;
     }

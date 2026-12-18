@@ -1,26 +1,111 @@
+mod contract;
+mod job;
+mod resources;
+mod runner;
+
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::Serialize;
 use vortex_compressible::{CompressibleBc, CompressibleConfig3D, CompressibleSolver3D};
+use vortex_ir::grid::{fit_grid_to_budget, format_bytes, max_nx_with_shape};
 use vortex_ir::{
-    safe_case_token, CaseDocument, Dimension, FieldSnapshot, FieldSnapshot3D, SolverBackend,
-    SolverTelemetry, SurfaceField3D,
+    safe_case_token, CaseDocument, FieldSnapshot, FieldSnapshot3D, SolverTelemetry, SurfaceField3D,
 };
+use vortex_lbm::thermal::ThermalSnapshot2D;
 use vortex_lbm::{
-    extract_surface_3d, thermal::{CpuThermalSolver2D, GpuThermalSolver2D, ThermalConfig2D, ThermalSnapshot2D},
-    CpuLbmSolver, CpuLbmSolver3D, LbmConfig, LbmConfig3D, LbmEngine,
-    LbmEngine3D,
+    extract_surface_3d, probe_adapter, BudgetSummary, CpuLbmSolver, CpuLbmSolver3D, LbmConfig,
+    LbmConfig3D, LbmEngine3D, RunBackend, RunBudget,
 };
 
-#[derive(Debug, PartialEq, Eq)]
+use contract::{
+    compact_json, is_safe_run_id, new_run_id, CliError, Manifest, ResultDocument, EXIT_ERROR,
+    EXIT_INVALID_INPUT, EXIT_OK, EXIT_RESOURCE,
+};
+use job::{inspect_input, load_batch, load_input, validate_input, Input, JobBudget};
+use resources::{probe_system, process_alive, SystemResources};
+
+#[derive(Debug, Clone, PartialEq)]
+struct BudgetFlags {
+    backend: Option<RunBackend>,
+    gpu_duty: Option<f32>,
+    batch_target_ms: Option<u32>,
+    threads: Option<usize>,
+    unthrottled: bool,
+    max_mem_bytes: Option<u64>,
+    max_mem_fraction: Option<f32>,
+}
+
+impl Default for BudgetFlags {
+    fn default() -> Self {
+        Self {
+            backend: None,
+            gpu_duty: None,
+            batch_target_ms: None,
+            threads: None,
+            unthrottled: false,
+            max_mem_bytes: None,
+            max_mem_fraction: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct RunArgs {
+    input: PathBuf,
+    steps: Option<u32>,
+    out_dir: Option<PathBuf>,
+    avg_from: Option<u32>,
+    json: bool,
+    force: bool,
+    detach: bool,
+    wait_lock: bool,
+    timeout_secs: Option<u64>,
+    run_id: Option<String>,
+    budget: BudgetFlags,
+    analysis_override: Option<String>,
+}
+
+impl RunArgs {
+    fn new(input: PathBuf) -> Self {
+        Self {
+            input,
+            steps: None,
+            out_dir: None,
+            avg_from: None,
+            json: false,
+            force: false,
+            detach: false,
+            wait_lock: false,
+            timeout_secs: None,
+            run_id: None,
+            budget: BudgetFlags::default(),
+            analysis_override: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct PlanArgs {
+    input: PathBuf,
+    steps: Option<u32>,
+    json: bool,
+    budget: BudgetFlags,
+}
+
+#[derive(Debug, PartialEq)]
 enum Command {
     Help,
-    Validate,
+    Validate {
+        input: Option<PathBuf>,
+        json: bool,
+    },
     Vv3D {
         prefer_gpu: bool,
         out_dir: PathBuf,
@@ -32,13 +117,7 @@ enum Command {
         preset: String,
         out_path: PathBuf,
     },
-    Run {
-        case_path: PathBuf,
-        steps: u32,
-        prefer_gpu: bool,
-        out_dir: Option<PathBuf>,
-        avg_from: u32,
-    },
+    Run(RunArgs),
     Thermal {
         case_path: PathBuf,
         steps: u32,
@@ -52,6 +131,53 @@ enum Command {
     Steady {
         config_path: PathBuf,
     },
+    Info {
+        json: bool,
+    },
+    Capabilities {
+        json: bool,
+    },
+    Inspect {
+        input: PathBuf,
+        json: bool,
+    },
+    Plan(PlanArgs),
+    Result {
+        target: String,
+        json: bool,
+        summary: bool,
+        full: bool,
+    },
+    Batch {
+        manifest: PathBuf,
+        json: bool,
+        out_root: Option<PathBuf>,
+        wait_lock: bool,
+        force: bool,
+    },
+    Clean {
+        dir: Option<PathBuf>,
+        keep: usize,
+        yes: bool,
+        json: bool,
+    },
+}
+
+impl Command {
+    fn json_requested(&self) -> bool {
+        match self {
+            Command::Validate { json, .. }
+            | Command::Info { json }
+            | Command::Capabilities { json }
+            | Command::Inspect { json, .. }
+            | Command::Result { json, .. }
+            | Command::Batch { json, .. }
+            | Command::Clean { json, .. } => *json,
+            Command::Run(args) => args.json,
+            Command::Plan(args) => args.json,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -79,23 +205,180 @@ fn print_help() {
     println!(
         "vortex 3.0.0-alpha.1 - AK-Vortex CFD solver CLI
 
-USAGE:
-  vortex run <case.json> [--steps N] [--cpu | --gpu] [--out <dir>]
+AGENT WORKFLOW (control commands accept --json and stay under 2 KB on stdout):
+  vortex capabilities              list commands, schemas and exit codes
+  vortex inspect <input>           counts, ranges and names only
+  vortex validate <input>          schema and reference checks
+  vortex plan <input>              memory, budget and verdict before compute
+  vortex run <job.json>            one job, artifacts in runs/<run_id>/
+  vortex result <run_id|path>      bounded summary from result.json
+  vortex batch <batch.json>        sequential jobs, JSONL events, final summary
+  vortex clean --keep N --yes      remove old runs (dry run without --yes)
+
+INPUT:
+  job.json   one reviewable job: schema_version, id, case, steps, budget
+  case.json  legacy case accepted anywhere a job is accepted
+
+RUN FLAGS:
+  --steps N --out DIR --avg-from N --json --force --detach --wait
+  --timeout-secs N --backend auto|cpu|gpu|low-power --gpu-duty F
+  --batch-target-ms N --threads N --unthrottled --max-mem BYTES|N%
+
+EXIT CODES:
+  0 ok, 1 error, 2 invalid input, 3 diverged, 4 resource refused, 5 cancelled
+
+OTHER COMMANDS:
+  vortex info [--json]             host RAM, CPU and GPU adapter
   vortex init-case <preset> <out.json>
-  vortex validate
-  vortex vv-3d [--cpu | --gpu] [--out <dir>]
+  vortex validate                  benchmark smoke suite when no input is given
+  vortex vv-3d [--cpu|--gpu] [--out <dir>]
   vortex sod-tube [--out <dir>]
-  vortex --help
+  vortex steady <config.json>
+  vortex cht <config.json> [--out <dir>]
+  vortex thermal <case.json> [--steps N] [--cpu|--gpu] [--out <dir>]
 
 PRESETS (for init-case):
-  cavity    2D lid-driven cavity (64x64, Re=100)
-  cylinder  2D circular cylinder (Re=100)
-  step      2D backward-facing step (Re=100)
-  orifice   2D orifice plate 1p1h (Re=100)
-  nozzle    2D supersonic nozzle preset
-  cavity3d  3D lid-driven cubic cavity (32x32x32, Re=100)
-  sphere3d  3D sphere external flow (64x32x32, Re=100)"
+  cavity, cylinder, step, orifice, nozzle, cavity3d, sphere3d"
     );
+}
+
+fn parse_budget_flag(
+    flag: &str,
+    iter: &mut impl Iterator<Item = String>,
+    budget: &mut BudgetFlags,
+) -> Result<bool, String> {
+    match flag {
+        "--cpu" => {
+            budget.backend = Some(RunBackend::Cpu);
+            Ok(true)
+        }
+        "--gpu" => {
+            budget.backend = Some(RunBackend::Gpu);
+            Ok(true)
+        }
+        "--backend" => {
+            let value = iter
+                .next()
+                .ok_or_else(|| "--backend requires auto|cpu|gpu|low-power".to_string())?;
+            budget.backend = Some(
+                RunBackend::parse(&value)
+                    .ok_or_else(|| format!("invalid --backend value: {value}"))?,
+            );
+            Ok(true)
+        }
+        "--gpu-duty" => {
+            let value = iter
+                .next()
+                .ok_or_else(|| "--gpu-duty requires a value in [0.05, 1.0]".to_string())?;
+            let duty: f32 = value
+                .parse()
+                .map_err(|_| format!("invalid --gpu-duty value: {value}"))?;
+            if !(0.05..=1.0).contains(&duty) {
+                return Err(format!("--gpu-duty {duty} out of range [0.05, 1.0]"));
+            }
+            budget.gpu_duty = Some(duty);
+            Ok(true)
+        }
+        "--batch-target-ms" => {
+            let value = iter
+                .next()
+                .ok_or_else(|| "--batch-target-ms requires an integer in [1, 1000]".to_string())?;
+            let ms: u32 = value
+                .parse()
+                .map_err(|_| format!("invalid --batch-target-ms value: {value}"))?;
+            if ms == 0 || ms > 1000 {
+                return Err(format!("--batch-target-ms {ms} out of range [1, 1000]"));
+            }
+            budget.batch_target_ms = Some(ms);
+            Ok(true)
+        }
+        "--threads" => {
+            let value = iter
+                .next()
+                .ok_or_else(|| "--threads requires a positive integer".to_string())?;
+            let n: usize = value
+                .parse()
+                .map_err(|_| format!("invalid --threads value: {value}"))?;
+            if n == 0 {
+                return Err("--threads must be at least 1".to_string());
+            }
+            budget.threads = Some(n);
+            Ok(true)
+        }
+        "--unthrottled" => {
+            budget.unthrottled = true;
+            Ok(true)
+        }
+        "--max-mem" => {
+            let value = iter
+                .next()
+                .ok_or_else(|| "--max-mem requires bytes or a percentage".to_string())?;
+            let v = value.trim();
+            if let Some(p) = v.strip_suffix('%') {
+                let pct: f32 = p
+                    .parse()
+                    .map_err(|_| format!("invalid --max-mem percentage: {value}"))?;
+                if !(1.0..=100.0).contains(&pct) {
+                    return Err("--max-mem percentage must be in [1, 100]".to_string());
+                }
+                budget.max_mem_fraction = Some(pct / 100.0);
+                budget.max_mem_bytes = None;
+            } else {
+                budget.max_mem_bytes = Some(parse_byte_size(v)?);
+                budget.max_mem_fraction = None;
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn parse_steps(value: String) -> Result<u32, String> {
+    let steps: u32 = value
+        .parse()
+        .map_err(|_| format!("invalid --steps value: {value}"))?;
+    if steps == 0 {
+        return Err("--steps must be greater than 0".to_string());
+    }
+    Ok(steps)
+}
+
+/// Parse a byte size: plain bytes, or a decimal value with K, M, G or T
+/// suffix (powers of 1024, case-insensitive). Also accepts KB, MB, GB, TB.
+fn parse_byte_size(value: &str) -> Result<u64, String> {
+    let v = value.trim();
+    let lower = v.to_ascii_lowercase();
+    let (number, multiplier) = if let Some(num) = lower.strip_suffix("tb") {
+        (num, 1024u64.pow(4))
+    } else if let Some(num) = lower.strip_suffix('t') {
+        (num, 1024u64.pow(4))
+    } else if let Some(num) = lower.strip_suffix("gb") {
+        (num, 1024u64.pow(3))
+    } else if let Some(num) = lower.strip_suffix('g') {
+        (num, 1024u64.pow(3))
+    } else if let Some(num) = lower.strip_suffix("mb") {
+        (num, 1024u64.pow(2))
+    } else if let Some(num) = lower.strip_suffix('m') {
+        (num, 1024u64.pow(2))
+    } else if let Some(num) = lower.strip_suffix("kb") {
+        (num, 1024u64)
+    } else if let Some(num) = lower.strip_suffix('k') {
+        (num, 1024u64)
+    } else if let Some(num) = lower.strip_suffix('b') {
+        (num, 1u64)
+    } else {
+        (lower.as_str(), 1u64)
+    };
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return Err(format!("invalid --max-mem value: {value}"));
+    }
+    let amount: f64 = number
+        .parse()
+        .map_err(|_| format!("invalid --max-mem value: {value}"))?;
+    if !amount.is_finite() || amount < 0.0 {
+        return Err(format!("invalid --max-mem value: {value}"));
+    }
+    Ok((amount * multiplier as f64) as u64)
 }
 
 fn parse_args<I>(args: I) -> Result<Command, String>
@@ -111,10 +394,177 @@ where
     match sub.as_str() {
         "-h" | "--help" | "help" => Ok(Command::Help),
         "validate" => {
-            if let Some(extra) = iter.next() {
-                return Err(format!("unexpected argument for validate: {extra}"));
+            let mut input: Option<PathBuf> = None;
+            let mut json = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    other if !other.starts_with("--") && input.is_none() => {
+                        input = Some(PathBuf::from(other));
+                    }
+                    other => return Err(format!("unknown argument for validate: {other}")),
+                }
             }
-            Ok(Command::Validate)
+            Ok(Command::Validate { input, json })
+        }
+        "info" => {
+            let mut json = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    other => return Err(format!("unknown flag for info: {other}")),
+                }
+            }
+            Ok(Command::Info { json })
+        }
+        "capabilities" => {
+            let mut json = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    other => return Err(format!("unknown flag for capabilities: {other}")),
+                }
+            }
+            Ok(Command::Capabilities { json })
+        }
+        "inspect" => {
+            let input = iter
+                .next()
+                .ok_or_else(|| "missing <job-or-case.json> for inspect".to_string())?;
+            let mut json = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    other => return Err(format!("unknown flag for inspect: {other}")),
+                }
+            }
+            Ok(Command::Inspect {
+                input: PathBuf::from(input),
+                json,
+            })
+        }
+        "plan" => {
+            let input = iter
+                .next()
+                .ok_or_else(|| "missing <job-or-case.json> for plan".to_string())?;
+            let mut json = false;
+            let mut steps: Option<u32> = None;
+            let mut budget = BudgetFlags::default();
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    "--steps" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--steps requires a positive integer".to_string())?;
+                        steps = Some(parse_steps(val)?);
+                    }
+                    other => {
+                        if !parse_budget_flag(other, &mut iter, &mut budget)? {
+                            return Err(format!("unknown flag for plan: {other}"));
+                        }
+                    }
+                }
+            }
+            Ok(Command::Plan(PlanArgs {
+                input: PathBuf::from(input),
+                steps,
+                json,
+                budget,
+            }))
+        }
+        "result" => {
+            let target = iter
+                .next()
+                .ok_or_else(|| "missing <run_id|path> for result".to_string())?;
+            let mut json = false;
+            let mut summary = false;
+            let mut full = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    "--summary" => summary = true,
+                    "--detail" => {
+                        let value = iter
+                            .next()
+                            .ok_or_else(|| "--detail requires full".to_string())?;
+                        if value != "full" {
+                            return Err(format!("invalid --detail value: {value} (expected full)"));
+                        }
+                        full = true;
+                    }
+                    other => return Err(format!("unknown flag for result: {other}")),
+                }
+            }
+            Ok(Command::Result {
+                target,
+                json,
+                summary,
+                full,
+            })
+        }
+        "batch" => {
+            let manifest = iter
+                .next()
+                .ok_or_else(|| "missing <batch.json> for batch".to_string())?;
+            let mut json = false;
+            let mut out_root = None;
+            let mut wait_lock = false;
+            let mut force = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    "--out-root" => {
+                        let dir = iter
+                            .next()
+                            .ok_or_else(|| "--out-root requires a directory path".to_string())?;
+                        out_root = Some(PathBuf::from(dir));
+                    }
+                    "--wait" => wait_lock = true,
+                    "--force" => force = true,
+                    other => return Err(format!("unknown flag for batch: {other}")),
+                }
+            }
+            Ok(Command::Batch {
+                manifest: PathBuf::from(manifest),
+                json,
+                out_root,
+                wait_lock,
+                force,
+            })
+        }
+        "clean" => {
+            let mut dir = None;
+            let mut keep: usize = 10;
+            let mut yes = false;
+            let mut json = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--dir" => {
+                        let value = iter
+                            .next()
+                            .ok_or_else(|| "--dir requires a directory path".to_string())?;
+                        dir = Some(PathBuf::from(value));
+                    }
+                    "--keep" => {
+                        let value = iter
+                            .next()
+                            .ok_or_else(|| "--keep requires a non-negative integer".to_string())?;
+                        keep = value
+                            .parse::<usize>()
+                            .map_err(|_| format!("invalid --keep value: {value}"))?;
+                    }
+                    "--yes" => yes = true,
+                    "--json" => json = true,
+                    other => return Err(format!("unknown flag for clean: {other}")),
+                }
+            }
+            Ok(Command::Clean {
+                dir,
+                keep,
+                yes,
+                json,
+            })
         }
         "vv-3d" => {
             let mut prefer_gpu = true;
@@ -168,54 +618,66 @@ where
             })
         }
         "run" => {
-            let case_path = iter
+            let input = iter
                 .next()
-                .ok_or_else(|| "missing <case.json> for run".to_string())?;
-            let mut steps: u32 = 1000;
-            let mut prefer_gpu = true;
-            let mut out_dir: Option<PathBuf> = None;
-            let mut avg_from: u32 = 0;
-
+                .ok_or_else(|| "missing <job-or-case.json> for run".to_string())?;
+            let mut args = RunArgs::new(PathBuf::from(input));
             while let Some(flag) = iter.next() {
                 match flag.as_str() {
                     "--steps" => {
                         let val = iter
                             .next()
                             .ok_or_else(|| "--steps requires a positive integer".to_string())?;
-                        steps = val
-                            .parse::<u32>()
-                            .map_err(|_| format!("invalid --steps value: {val}"))?;
-                        if steps == 0 {
-                            return Err("--steps must be greater than 0".to_string());
-                        }
+                        args.steps = Some(parse_steps(val)?);
                     }
                     "--avg-from" => {
-                        let val = iter
-                            .next()
-                            .ok_or_else(|| "--avg-from requires a non-negative integer".to_string())?;
-                        avg_from = val
+                        let val = iter.next().ok_or_else(|| {
+                            "--avg-from requires a non-negative integer".to_string()
+                        })?;
+                        let n = val
                             .parse::<u32>()
                             .map_err(|_| format!("invalid --avg-from value: {val}"))?;
+                        args.avg_from = Some(n);
                     }
-                    "--cpu" => prefer_gpu = false,
-                    "--gpu" => prefer_gpu = true,
                     "--out" => {
                         let dir = iter
                             .next()
                             .ok_or_else(|| "--out requires a directory path".to_string())?;
-                        out_dir = Some(PathBuf::from(dir));
+                        args.out_dir = Some(PathBuf::from(dir));
                     }
-                    other => return Err(format!("unknown flag for run: {other}")),
+                    "--json" => args.json = true,
+                    "--force" => args.force = true,
+                    "--detach" => args.detach = true,
+                    "--wait" => args.wait_lock = true,
+                    "--timeout-secs" => {
+                        let val = iter.next().ok_or_else(|| {
+                            "--timeout-secs requires a positive integer".to_string()
+                        })?;
+                        let secs = val
+                            .parse::<u64>()
+                            .map_err(|_| format!("invalid --timeout-secs value: {val}"))?;
+                        if secs == 0 {
+                            return Err("--timeout-secs must be greater than 0".to_string());
+                        }
+                        args.timeout_secs = Some(secs);
+                    }
+                    "--run-id" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--run-id requires a value".to_string())?;
+                        if !is_safe_run_id(&val) {
+                            return Err(format!("invalid --run-id value: {val}"));
+                        }
+                        args.run_id = Some(val);
+                    }
+                    other => {
+                        if !parse_budget_flag(other, &mut iter, &mut args.budget)? {
+                            return Err(format!("unknown flag for run: {other}"));
+                        }
+                    }
                 }
             }
-
-            Ok(Command::Run {
-                case_path: PathBuf::from(case_path),
-                steps,
-                prefer_gpu,
-                out_dir,
-                avg_from,
-            })
+            Ok(Command::Run(args))
         }
         "thermal" => {
             let case_path = iter
@@ -230,12 +692,7 @@ where
                         let val = iter
                             .next()
                             .ok_or_else(|| "--steps requires a positive integer".to_string())?;
-                        steps = val
-                            .parse::<u32>()
-                            .map_err(|_| format!("invalid --steps value: {val}"))?;
-                        if steps == 0 {
-                            return Err("--steps must be greater than 0".to_string());
-                        }
+                        steps = parse_steps(val)?;
                     }
                     "--cpu" => prefer_gpu = false,
                     "--gpu" => prefer_gpu = true,
@@ -262,7 +719,9 @@ where
             if let Some(extra) = iter.next() {
                 return Err(format!("unexpected argument for steady: {extra}"));
             }
-            Ok(Command::Steady { config_path: PathBuf::from(config_path) })
+            Ok(Command::Steady {
+                config_path: PathBuf::from(config_path),
+            })
         }
         "cht" => {
             let config_path = iter
@@ -420,15 +879,26 @@ fn format_surface_vtk_3d(surf: &SurfaceField3D) -> String {
 
 fn write_snapshot_3d_bin(path: &Path, snap: &FieldSnapshot3D) -> Result<(), String> {
     use std::io::Write;
-    let file = fs::File::create(path)
-        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let file =
+        fs::File::create(path).map_err(|e| format!("failed to create {}: {e}", path.display()))?;
     let mut w = std::io::BufWriter::new(file);
     w.write_all(b"V3D1").map_err(|e| e.to_string())?;
-    w.write_all(&snap.nx.to_le_bytes()).map_err(|e| e.to_string())?;
-    w.write_all(&snap.ny.to_le_bytes()).map_err(|e| e.to_string())?;
-    w.write_all(&snap.nz.to_le_bytes()).map_err(|e| e.to_string())?;
-    w.write_all(&snap.step.to_le_bytes()).map_err(|e| e.to_string())?;
-    for slice in [&snap.u, &snap.v, &snap.w, &snap.speed, &snap.rho, &snap.pressure] {
+    w.write_all(&snap.nx.to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    w.write_all(&snap.ny.to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    w.write_all(&snap.nz.to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    w.write_all(&snap.step.to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    for slice in [
+        &snap.u,
+        &snap.v,
+        &snap.w,
+        &snap.speed,
+        &snap.rho,
+        &snap.pressure,
+    ] {
         for &val in slice {
             w.write_all(&val.to_le_bytes()).map_err(|e| e.to_string())?;
         }
@@ -440,8 +910,8 @@ fn write_snapshot_3d_bin(path: &Path, snap: &FieldSnapshot3D) -> Result<(), Stri
 
 fn write_f32_bin(path: &Path, data: &[f32]) -> Result<(), String> {
     use std::io::Write;
-    let file = fs::File::create(path)
-        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let file =
+        fs::File::create(path).map_err(|e| format!("failed to create {}: {e}", path.display()))?;
     let mut w = std::io::BufWriter::new(file);
     for &val in data {
         w.write_all(&val.to_le_bytes()).map_err(|e| e.to_string())?;
@@ -450,10 +920,16 @@ fn write_f32_bin(path: &Path, data: &[f32]) -> Result<(), String> {
     Ok(())
 }
 
-fn write_temperature_3d_bin(path: &Path, nx: u32, ny: u32, nz: u32, data: &[f32]) -> Result<(), String> {
+fn write_temperature_3d_bin(
+    path: &Path,
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    data: &[f32],
+) -> Result<(), String> {
     use std::io::Write;
-    let file = fs::File::create(path)
-        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let file =
+        fs::File::create(path).map_err(|e| format!("failed to create {}: {e}", path.display()))?;
     let mut w = std::io::BufWriter::new(file);
     w.write_all(b"T3D1").map_err(|e| e.to_string())?;
     w.write_all(&nx.to_le_bytes()).map_err(|e| e.to_string())?;
@@ -496,348 +972,637 @@ fn cmd_init_case(preset: &str, out_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_run(
-    case_path: &Path,
+#[derive(Debug, Serialize)]
+struct PlanEstimate {
+    bytes_per_node: u64,
+    fixed_overhead_bytes: u64,
+    estimated_bytes: u64,
+    estimated_human: String,
+}
+
+#[derive(Debug, Serialize)]
+struct PlanReport {
+    verdict: String,
+    hint: String,
+    case_id: String,
+    analysis: String,
+    backend_policy: String,
+    solver: String,
+    dimension: String,
+    grid: [u32; 3],
+    cells: u64,
     steps: u32,
-    prefer_gpu: bool,
-    out_dir: Option<PathBuf>,
-    avg_from: u32,
-) -> Result<(), String> {
-    let raw = fs::read_to_string(case_path)
-        .map_err(|e| format!("failed to read {}: {e}", case_path.display()))?;
-    let case: CaseDocument = serde_json::from_str(&raw)
-        .map_err(|e| format!("failed to parse {}: {e}", case_path.display()))?;
+    estimate: PlanEstimate,
+    budget: BudgetSummary,
+    available_ram_bytes: u64,
+    largest_nx_same_shape: Option<u32>,
+    suggested_grid: Option<[u32; 3]>,
+}
 
-    let target_dir = out_dir.unwrap_or_else(|| {
-        PathBuf::from("output").join(safe_case_token(&case.id))
-    });
-    fs::create_dir_all(&target_dir)
-        .map_err(|e| format!("failed to create {}: {e}", target_dir.display()))?;
-
-    let start = Instant::now();
-    let chunk_size: u32 = 250;
-    let mut remaining = steps;
-    let mut last_tel = SolverTelemetry::default();
-    let mut flux_history: Vec<serde_json::Value> = Vec::new();
-    let mut force_history: Vec<serde_json::Value> = Vec::new();
-    let mut flux_q_prev: Option<f64> = None;
-    let backend: String;
-
-    match case.dimension {
-        Dimension::D2 => {
-            let mut engine = LbmEngine::from_case(&case, prefer_gpu);
-            backend = engine.backend_label().to_string();
-            while remaining > 0 {
-                let batch = remaining.min(chunk_size);
-                last_tel = engine.step(batch);
-                remaining -= batch;
-                if last_tel.diverged {
-                    eprintln!(
-                        "Warning: solver diverged at step {} (max_speed={:.4e})",
-                        last_tel.step, last_tel.max_speed
-                    );
-                    break;
-                }
-            }
-            let snap = engine.snapshot();
-            let snap_path = target_dir.join("snapshot.json");
-            let snap_json = serde_json::to_string(&snap)
-                .map_err(|e| format!("failed to serialize snapshot.json: {e}"))?;
-            fs::write(&snap_path, snap_json)
-                .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
-
-            let vtk_path = target_dir.join("field.vtk");
-            let vtk_text = format_vtk_structured_points(&snap);
-            fs::write(&vtk_path, vtk_text)
-                .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
-        }
-        Dimension::D3 if case.backend == SolverBackend::CompressibleFvm => {
-            let cfg = CompressibleConfig3D::from_case(&case);
-            let mut solver = CompressibleSolver3D::new(cfg);
-            backend = "Compressible-FVM-3D (HLLC/MUSCL)".to_string();
-            while remaining > 0 {
-                let batch = remaining.min(chunk_size);
-                last_tel = solver.step(batch);
-                remaining -= batch;
-                if last_tel.diverged {
-                    eprintln!(
-                        "Warning: compressible solver diverged at step {} (max_speed={:.4e})",
-                        last_tel.step, last_tel.max_speed
-                    );
-                    break;
-                }
-            }
-
-            let snap = solver.snapshot_3d();
-            let mach_arr = solver.mach_field();
-            let n_cells = (snap.nx as usize) * (snap.ny as usize) * (snap.nz as usize);
-
-            write_snapshot_3d_bin(&target_dir.join("snapshot_3d.bin"), &snap)?;
-            write_f32_bin(&target_dir.join("mach_3d.bin"), &mach_arr)?;
-
-            if n_cells <= 150_000 {
-                let snap_path = target_dir.join("snapshot_3d.json");
-                let snap_json = serde_json::to_string(&snap)
-                    .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
-                fs::write(&snap_path, snap_json)
-                    .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
-
-                let mach_path = target_dir.join("mach_3d.json");
-                let mach_json = serde_json::to_string(&mach_arr)
-                    .map_err(|e| format!("failed to serialize mach_3d.json: {e}"))?;
-                fs::write(&mach_path, mach_json)
-                    .map_err(|e| format!("failed to write {}: {e}", mach_path.display()))?;
-
-                let mut vtk_text = format_vtk_structured_points_3d(&snap);
-                write_vtk_scalar(&mut vtk_text, "mach", &mach_arr, mach_arr.len());
-                let vtk_path = target_dir.join("field.vtk");
-                fs::write(&vtk_path, vtk_text)
-                    .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
-            }
-
-            if snap.solid.iter().any(|&s| s != 0) {
-                let surf = solver.surface_cp();
-                last_tel.cd = surf.cd;
-                last_tel.cl = surf.cl;
-
-                let surf_json_path = target_dir.join("surface_cp.json");
-                let surf_json = serde_json::to_string(&surf)
-                    .map_err(|e| format!("failed to serialize surface_cp.json: {e}"))?;
-                fs::write(&surf_json_path, surf_json)
-                    .map_err(|e| format!("failed to write {}: {e}", surf_json_path.display()))?;
-
-                let surf_vtk_path = target_dir.join("surface_cp.vtk");
-                let surf_vtk = format_surface_vtk_3d(&surf);
-                fs::write(&surf_vtk_path, surf_vtk)
-                    .map_err(|e| format!("failed to write {}: {e}", surf_vtk_path.display()))?;
-            }
-        }
-        Dimension::D3 => {
-            let mut engine = LbmEngine3D::from_case(&case, prefer_gpu);
-            backend = engine.backend_label().to_string();
-            let mut acc: Option<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)> = None;
-            let mut samples: u64 = 0;
-            while remaining > 0 {
-                let batch = remaining.min(chunk_size);
-                last_tel = engine.step(batch);
-                remaining -= batch;
-                if case.thermal.is_some() && !last_tel.diverged {
-                    let tpar = case.thermal.as_ref().unwrap();
-                    let dTref = (tpar.wall_temp - tpar.ambient_temp).abs();
-                    let theta_wall = ((tpar.wall_temp - tpar.ambient_temp) / dTref) as f32;
-                    let dx_m = { let cfg = engine.config(); case.grid.lx / cfg.nx as f64 };
-                    if let Some(th) = engine.snapshot_temperature() {
-                        let cfg = engine.config();
-                        let solid = &cfg.solid_mask;
-                        let nx = cfg.nx as usize; let ny = cfg.ny as usize; let nz = cfg.nz as usize;
-                        let mut qsum = 0.0f64;
-                        for z in 1..nz.saturating_sub(1) {
-                            for y in 1..ny.saturating_sub(1) {
-                                let row = (z * ny + y) * nx;
-                                for x in 1..nx.saturating_sub(1) {
-                                    let idx = row + x;
-                                    if solid[idx] != 0 { continue; }
-                                    let cell = th[idx];
-                                    if !cell.is_finite() { continue; }
-                                    let mut nb = 0i32;
-                                    if solid[idx - 1] != 0 { nb += 1; }
-                                    if solid[idx + 1] != 0 { nb += 1; }
-                                    if solid[idx - nx] != 0 { nb += 1; }
-                                    if solid[idx + nx] != 0 { nb += 1; }
-                                    if solid[idx - nx * ny] != 0 { nb += 1; }
-                                    if solid[idx + nx * ny] != 0 { nb += 1; }
-                                    if nb > 0 {
-                                        qsum += (theta_wall - cell) as f64 * nb as f64 / (0.5 * dx_m) * dx_m * dx_m;
-                                    }
-                                }
-                            }
-                        }
-                        let q_w = qsum * 0.0261 * dTref;
-                        flux_history.push(serde_json::json!({
-                            "step": last_tel.step,
-                            "q_surface_proxy_w": q_w,
-                            "drift_pct_vs_prev": flux_q_prev.map(|p| 100.0 * (q_w - p) / p.abs().max(1e-9)).unwrap_or(0.0)
-                        }));
-                        flux_q_prev = Some(q_w);
-                    }
-                }
-                if avg_from > 0 && last_tel.step >= avg_from as u64 && !last_tel.diverged {
-                    let s3 = engine.snapshot_3d();
-                    let ncur = s3.u.len();
-                    if acc.is_none() {
-                        acc = Some((vec![0.0f32; ncur], vec![0.0f32; ncur], vec![0.0f32; ncur],
-                                    vec![0.0f32; ncur], vec![0.0f32; ncur], vec![0.0f32; ncur]));
-                    }
-                    let (acc_u, acc_v, acc_w, acc_speed, acc_rho, acc_p) = acc.as_mut().unwrap();
-                    for i in 0..ncur {
-                        acc_u[i] += s3.u[i];
-                        acc_v[i] += s3.v[i];
-                        acc_w[i] += s3.w[i];
-                        acc_speed[i] += s3.speed[i];
-                        acc_rho[i] += s3.rho[i];
-                        acc_p[i] += s3.pressure[i];
-                    }
-                    samples += 1;
-                    // Instantaneous surface force sample for running-mean drift check.
-                    let cfg3d = engine.config();
-                    let cell_area_phys = (case.grid.ly / case.grid.ny as f64)
-                        * (case.grid.lz / case.grid.nz as f64);
-                    let ref_area_phys = (cfg3d.ref_area as f64 * cell_area_phys) as f32;
-                    let surf_s = extract_surface_3d(
-                        &s3,
-                        case.grid.lx,
-                        case.grid.ly,
-                        case.grid.lz,
-                        cfg3d.u_inflow,
-                        ref_area_phys,
-                    );
-                    force_history.push(serde_json::json!({
-                        "step": last_tel.step,
-                        "cd": surf_s.cd,
-                        "cl": surf_s.cl,
-                        "cz": surf_s.cz
-                    }));
-                }
-                if last_tel.diverged {
-                    eprintln!(
-                        "Warning: 3D solver diverged at step {} (max_speed={:.4e})",
-                        last_tel.step, last_tel.max_speed
-                    );
-                    break;
-                }
-            }
-            let snap = engine.snapshot_3d();
-            let n_cells = (snap.nx as usize) * (snap.ny as usize) * (snap.nz as usize);
-            write_snapshot_3d_bin(&target_dir.join("snapshot_3d.bin"), &snap)?;
-            if avg_from > 0 && samples > 0 && acc.is_some() {
-                let (acc_u, acc_v, acc_w, acc_speed, acc_rho, acc_p) = acc.unwrap();
-                let inv = 1.0 / samples as f32;
-                let avg = FieldSnapshot3D {
-                    nx: snap.nx,
-                    ny: snap.ny,
-                    nz: snap.nz,
-                    step: snap.step,
-                    u: acc_u.iter().map(|&x| x * inv).collect(),
-                    v: acc_v.iter().map(|&x| x * inv).collect(),
-                    w: acc_w.iter().map(|&x| x * inv).collect(),
-                    speed: acc_speed.iter().map(|&x| x * inv).collect(),
-                    rho: acc_rho.iter().map(|&x| x * inv).collect(),
-                    pressure: acc_p.iter().map(|&x| x * inv).collect(),
-                    solid: snap.solid.clone(),
-                };
-                write_snapshot_3d_bin(&target_dir.join("snapshot_avg_3d.bin"), &avg)?;
-                let cfg3d = engine.config();
-                let cell_area_phys = (case.grid.ly / case.grid.ny as f64)
-                    * (case.grid.lz / case.grid.nz as f64);
-                let ref_area_phys = (cfg3d.ref_area as f64 * cell_area_phys) as f32;
-                let surf_avg = extract_surface_3d(
-                    &avg,
-                    case.grid.lx,
-                    case.grid.ly,
-                    case.grid.lz,
-                    cfg3d.u_inflow,
-                    ref_area_phys,
-                );
-                fs::write(
-                    target_dir.join("surface_cp_avg.json"),
-                    serde_json::to_string(&surf_avg).map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| e.to_string())?;
-                fs::write(
-                    target_dir.join("surface_cp_avg.vtk"),
-                    format_surface_vtk_3d(&surf_avg),
-                )
-                .map_err(|e| e.to_string())?;
-                eprintln!("Averaged snapshot written from {} samples (avg_from={})", samples, avg_from);
-                eprintln!("Averaged surface Cp: cd={:.5}, cl={:.5}, cz={:.5}", surf_avg.cd, surf_avg.cl, surf_avg.cz);
-            }
-            if case.thermal.is_some() {
-                let theta = engine
-                    .snapshot_temperature()
-                    .ok_or_else(|| "thermal 3D requires GPU LBM backend; temperature unavailable".to_string())?;
-                write_temperature_3d_bin(&target_dir.join("theta_3d.bin"), snap.nx, snap.ny, snap.nz, &theta)?;
-            }
-
-            if n_cells <= 150_000 {
-                let snap_path = target_dir.join("snapshot_3d.json");
-                let snap_json = serde_json::to_string(&snap)
-                    .map_err(|e| format!("failed to serialize snapshot_3d.json: {e}"))?;
-                fs::write(&snap_path, snap_json)
-                    .map_err(|e| format!("failed to write {}: {e}", snap_path.display()))?;
-
-                let vtk_path = target_dir.join("field.vtk");
-                let vtk_text = format_vtk_structured_points_3d(&snap);
-                fs::write(&vtk_path, vtk_text)
-                    .map_err(|e| format!("failed to write {}: {e}", vtk_path.display()))?;
-            }
-
-            if snap.solid.iter().any(|&s| s != 0) {
-                let cfg3d = engine.config();
-                let cell_area_phys = (case.grid.ly / case.grid.ny as f64)
-                    * (case.grid.lz / case.grid.nz as f64);
-                let ref_area_phys = (cfg3d.ref_area as f64 * cell_area_phys) as f32;
-                let surf = extract_surface_3d(
-                    &snap,
-                    case.grid.lx,
-                    case.grid.ly,
-                    case.grid.lz,
-                    cfg3d.u_inflow,
-                    ref_area_phys,
-                );
-                last_tel.cd = surf.cd;
-                last_tel.cl = surf.cl;
-
-                let surf_json_path = target_dir.join("surface_cp.json");
-                let surf_json = serde_json::to_string(&surf)
-                    .map_err(|e| format!("failed to serialize surface_cp.json: {e}"))?;
-                fs::write(&surf_json_path, surf_json)
-                    .map_err(|e| format!("failed to write {}: {e}", surf_json_path.display()))?;
-
-                let surf_vtk_path = target_dir.join("surface_cp.vtk");
-                let surf_vtk = format_surface_vtk_3d(&surf);
-                fs::write(&surf_vtk_path, surf_vtk)
-                    .map_err(|e| format!("failed to write {}: {e}", surf_vtk_path.display()))?;
-            }
-        }
-    }
-
-    let elapsed_ms = start.elapsed().as_millis();
-
-    let meta = RunMeta {
-        case_id: case.id.clone(),
-        case_name: case.name.clone(),
-        backend: backend.clone(),
-        nx: case.grid.nx,
-        ny: case.grid.ny,
-        nz: case.grid.nz,
-        reynolds: case.fluid.reynolds,
-        steps_requested: steps,
-        steps_completed: last_tel.step,
-        max_speed: last_tel.max_speed,
-        residual: last_tel.residual,
-        cd: last_tel.cd,
-        cl: last_tel.cl,
-        diverged: last_tel.diverged,
-        elapsed_ms,
-        flux_history,
-        force_history,
+fn plan_report(
+    input: &Input,
+    steps: u32,
+    budget: &RunBudget,
+    system: &SystemResources,
+) -> (PlanReport, i32) {
+    let kind = runner::solver_kind(input);
+    let est = runner::estimate_for_input(input, kind, budget);
+    let budget_summary = budget.summary(system.physical_cpus, system.available_ram_bytes);
+    let validation = validate_input(input);
+    let grid = [est.nx, est.ny, est.nz];
+    let dimension = if est.dimension == 2 { "2d" } else { "3d" }.to_string();
+    let base = PlanReport {
+        verdict: "fits".to_string(),
+        hint: String::new(),
+        case_id: input.case.id.clone(),
+        analysis: input.analysis.clone(),
+        backend_policy: budget.backend.label().to_string(),
+        solver: est.backend.label().to_string(),
+        dimension,
+        grid,
+        cells: est.cells,
+        steps,
+        estimate: PlanEstimate {
+            bytes_per_node: est.bytes_per_node,
+            fixed_overhead_bytes: est.fixed_overhead_bytes,
+            estimated_bytes: est.estimated_bytes,
+            estimated_human: format_bytes(est.estimated_bytes),
+        },
+        budget: budget_summary,
+        available_ram_bytes: system.available_ram_bytes,
+        largest_nx_same_shape: None,
+        suggested_grid: None,
     };
-
-    let meta_path = target_dir.join("meta.json");
-    let meta_json = serde_json::to_string_pretty(&meta)
-        .map_err(|e| format!("failed to serialize meta.json: {e}"))?;
-    fs::write(&meta_path, format!("{meta_json}\n"))
-        .map_err(|e| format!("failed to write {}: {e}", meta_path.display()))?;
-
-    println!(
-        "Completed '{}' via {} in {} ms ({} steps, max_speed={:.4}, cd={:.4}, cl={:.4})",
-        case.id, backend, elapsed_ms, last_tel.step, last_tel.max_speed, last_tel.cd, last_tel.cl
-    );
-    println!("Outputs written to {}", target_dir.display());
-    if last_tel.diverged {
-        return Err("simulation diverged".to_string());
+    if !validation.valid {
+        let first = &validation.errors[0];
+        let mut hint = format!("{}: {}", first.code, first.message);
+        if let Some(h) = &first.hint {
+            hint.push_str("; ");
+            hint.push_str(h);
+        }
+        return (
+            PlanReport {
+                verdict: "unsupported".to_string(),
+                hint,
+                ..base
+            },
+            EXIT_INVALID_INPUT,
+        );
     }
-    Ok(())
+    match runner::memory_check(&est, budget, system) {
+        Ok(_) => (
+            PlanReport {
+                hint: "fits the budget; safe to run".to_string(),
+                ..base
+            },
+            EXIT_OK,
+        ),
+        Err(err) => {
+            let cap = budget.memory_cap(system.available_ram_bytes);
+            let suggested = fit_grid_to_budget(&est, cap).map(|(x, y, z)| [x, y, z]);
+            let largest = max_nx_with_shape(&est, cap);
+            let mut hint = err.message().to_string();
+            if let Some(h) = err.hint() {
+                hint.push_str("; ");
+                hint.push_str(h);
+            }
+            (
+                PlanReport {
+                    verdict: "over_budget".to_string(),
+                    hint,
+                    largest_nx_same_shape: largest,
+                    suggested_grid: suggested,
+                    ..base
+                },
+                EXIT_RESOURCE,
+            )
+        }
+    }
+}
+
+fn cmd_plan(args: &PlanArgs) -> Result<i32, CliError> {
+    let input = load_input(&args.input)?;
+    let budget = runner::resolve_budget(&input, &args.budget)?;
+    let system = probe_system();
+    let steps = args.steps.or(input.steps).unwrap_or(1000);
+    if steps == 0 || steps > 1_000_000 {
+        return Err(CliError::invalid_with(
+            "steps_out_of_range",
+            format!("steps {steps} out of range [1, 1000000]"),
+            Some("steps"),
+            None,
+        ));
+    }
+    let (report, code) = plan_report(&input, steps, &budget, &system);
+    if args.json {
+        println!("{}", compact_json(&report)?);
+    } else {
+        println!("verdict: {}", report.verdict);
+        println!("hint: {}", report.hint);
+        println!(
+            "case: {} ({}), solver {}, grid {}x{}x{}, cells {}",
+            report.case_id,
+            report.dimension,
+            report.solver,
+            report.grid[0],
+            report.grid[1],
+            report.grid[2],
+            report.cells
+        );
+        println!(
+            "estimate: {} ({} bytes/node + {} fixed)",
+            report.estimate.estimated_human,
+            report.estimate.bytes_per_node,
+            format_bytes(report.estimate.fixed_overhead_bytes)
+        );
+        println!(
+            "budget: cap {}, gpu_duty {:.2}, threads {}, backend {}",
+            format_bytes(report.budget.max_memory_bytes),
+            report.budget.gpu_duty,
+            report.budget.effective_threads,
+            report.backend_policy
+        );
+    }
+    Ok(code)
+}
+
+fn cmd_inspect(input_path: &Path, json: bool) -> Result<i32, CliError> {
+    let input = load_input(input_path)?;
+    let steps = input.steps.unwrap_or(1000);
+    let report = inspect_input(&input, steps);
+    if json {
+        println!("{}", compact_json(&report)?);
+    } else {
+        println!("{}: {} ({})", report.kind, report.id, report.name);
+        println!(
+            "dimension {} grid {}x{}x{} cells {} backend {} analysis {} steps {}",
+            report.dimension,
+            report.grid[0],
+            report.grid[1],
+            report.grid[2],
+            report.cells,
+            report.backend,
+            report.analysis,
+            report.steps
+        );
+        println!(
+            "geometry {} {:?} boundaries {} {:?} thermal {} trt {}",
+            report.geometry_count,
+            report.geometry_kinds,
+            report.boundary_count,
+            report.boundary_kinds,
+            report.thermal,
+            report.trt
+        );
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_validate_input(input_path: &Path, json: bool) -> Result<i32, CliError> {
+    let input = load_input(input_path)?;
+    let report = validate_input(&input);
+    let code = if report.valid {
+        EXIT_OK
+    } else {
+        EXIT_INVALID_INPUT
+    };
+    if json {
+        println!("{}", compact_json(&report)?);
+    } else {
+        println!(
+            "{}: {}",
+            input.input_path.display(),
+            if report.valid { "valid" } else { "invalid" }
+        );
+        for e in &report.errors {
+            println!(
+                "ERROR {}: {}{}",
+                e.code,
+                e.message,
+                e.field
+                    .as_ref()
+                    .map(|f| format!(" (field {f})"))
+                    .unwrap_or_default()
+            );
+            if let Some(h) = &e.hint {
+                println!("  hint: {h}");
+            }
+        }
+        for w in &report.warnings {
+            println!("WARN {}: {}", w.code, w.message);
+        }
+    }
+    Ok(code)
+}
+
+fn cmd_capabilities() -> Result<i32, CliError> {
+    let payload = serde_json::json!({
+        "schema_version": "1",
+        "cli_version": env!("CARGO_PKG_VERSION"),
+        "job_schema": "schema/job-v1.schema.json",
+        "result_schema": "schema/result-v1.schema.json",
+        "commands": [
+            {"name": "capabilities", "flags": ["--json"], "stdout": "this object"},
+            {"name": "inspect", "args": ["<job-or-case.json>"], "flags": ["--json"], "stdout": "counts and names, never arrays"},
+            {"name": "validate", "args": ["<job-or-case.json>"], "flags": ["--json"], "stdout": "{valid, errors, warnings}"},
+            {"name": "plan", "args": ["<job-or-case.json>"], "flags": ["--json", "--steps N", "--backend", "--gpu-duty", "--batch-target-ms", "--threads", "--unthrottled", "--max-mem"], "stdout": "{verdict, hint, estimate, budget}"},
+            {"name": "run", "args": ["<job-or-case.json>"], "flags": ["--json", "--steps N", "--out DIR", "--force", "--detach", "--wait", "--timeout-secs N", "--backend", "--gpu-duty", "--batch-target-ms", "--threads", "--unthrottled", "--max-mem", "--avg-from N"], "stdout": "result.json object with --json", "artifacts": "runs/<run_id>/{job.json,result.json,manifest.json,logs/solver.log}"},
+            {"name": "result", "args": ["<run_id|path>"], "flags": ["--json", "--summary", "--detail full"], "stdout": "bounded result summary"},
+            {"name": "batch", "args": ["<batch.json>"], "flags": ["--json", "--out-root DIR", "--wait", "--force"], "stdout": "final summary; JSONL events in runs/<batch_id>-events.jsonl"},
+            {"name": "clean", "flags": ["--keep N", "--dir DIR", "--yes", "--json"], "stdout": "dry run unless --yes"},
+            {"name": "info", "flags": ["--json"], "stdout": "host RAM, CPU and GPU adapter"},
+            {"name": "init-case", "args": ["<preset>", "<out.json>"], "stdout": "writes preset case"},
+            {"name": "validate", "args": [], "stdout": "benchmark smoke suite (legacy)"}
+        ],
+        "analyses": ["lbm", "thermal"],
+        "backends": ["auto", "cpu", "gpu", "low-power"],
+        "exit_codes": [
+            {"code": 0, "name": "ok"},
+            {"code": 1, "name": "error"},
+            {"code": 2, "name": "invalid_input"},
+            {"code": 3, "name": "diverged"},
+            {"code": 4, "name": "resource_refused"},
+            {"code": 5, "name": "cancelled"}
+        ],
+        "limits": {"control_stdout_max_bytes": contract::CONTROL_STDOUT_MAX_BYTES, "steps_max": 1000000}
+    });
+    println!("{}", compact_json(&payload)?);
+    Ok(EXIT_OK)
+}
+
+fn cmd_info(json: bool) -> Result<i32, CliError> {
+    let system = probe_system();
+    let budget = RunBudget::from_env()
+        .map_err(|e| CliError::invalid_with("invalid_budget", e, None, None))?;
+    let summary = budget.summary(system.physical_cpus, system.available_ram_bytes);
+    let adapter = probe_adapter(budget.wants_low_power_adapter());
+    let payload = serde_json::json!({
+        "cli_version": env!("CARGO_PKG_VERSION"),
+        "system": system,
+        "adapter": adapter,
+        "budget_default": summary,
+    });
+    if json {
+        println!("{}", compact_json(&payload)?);
+    } else {
+        println!("vortex {}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "ram: {} total, {} available",
+            format_bytes(system.total_ram_bytes),
+            format_bytes(system.available_ram_bytes)
+        );
+        println!(
+            "cpus: {} logical, {} physical",
+            system.logical_cpus,
+            system
+                .physical_cpus
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "unknown".to_string())
+        );
+        match &adapter {
+            Some(a) => println!(
+                "gpu: {} ({}, {}{})",
+                a.name,
+                a.backend,
+                a.device_type,
+                if a.low_power { ", low power" } else { "" }
+            ),
+            None => println!("gpu: no adapter found (CPU fallback)"),
+        }
+        println!(
+            "budget: gpu_duty {:.2}, batch {} ms, threads {}, memory cap {} ({:.0}% of available), backend {}",
+            summary.gpu_duty,
+            summary.batch_target_ms,
+            summary.effective_threads,
+            format_bytes(summary.max_memory_bytes),
+            summary.max_memory_fraction * 100.0,
+            summary.backend.label()
+        );
+    }
+    Ok(EXIT_OK)
+}
+
+fn read_result_file(path: &Path) -> Result<ResultDocument, CliError> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| CliError::Other(format!("failed to read {}: {e}", path.display())))?;
+    serde_json::from_str(&raw)
+        .map_err(|e| CliError::Other(format!("failed to parse {}: {e}", path.display())))
+}
+
+fn find_result(target: &str) -> Result<ResultDocument, CliError> {
+    let p = Path::new(target);
+    if p.is_file() {
+        return read_result_file(p);
+    }
+    if p.is_dir() && p.join("result.json").exists() {
+        return read_result_file(&p.join("result.json"));
+    }
+    for root in ["runs", "output"] {
+        let candidate = Path::new(root).join(target).join("result.json");
+        if candidate.exists() {
+            return read_result_file(&candidate);
+        }
+    }
+    // Match by job_id across recent run directories, bounded to 500 entries.
+    let mut checked = 0usize;
+    for root in ["runs", "output"] {
+        let Ok(read_dir) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in read_dir.flatten() {
+            checked += 1;
+            if checked > 500 {
+                break;
+            }
+            let candidate = entry.path().join("result.json");
+            if !candidate.exists() {
+                continue;
+            }
+            if let Ok(doc) = read_result_file(&candidate) {
+                if doc.summary.job_id == target {
+                    return Ok(doc);
+                }
+            }
+        }
+    }
+    Err(CliError::invalid_with(
+        "result_not_found",
+        format!("no result found for '{target}'"),
+        Some("target"),
+        Some("pass a run id, a run directory, or a path to result.json".to_string()),
+    ))
+}
+
+fn cmd_result(target: &str, json: bool, full: bool) -> Result<i32, CliError> {
+    let doc = find_result(target)?;
+    if full {
+        let text = serde_json::to_string_pretty(&doc)
+            .map_err(|e| CliError::Other(format!("failed to serialize result: {e}")))?;
+        println!("{text}");
+        return Ok(EXIT_OK);
+    }
+    let view = doc.summary_view();
+    if json {
+        println!("{}", compact_json(&view)?);
+    } else {
+        println!("job: {} ({})", view.job_id, view.status);
+        println!(
+            "case: {} backend: {} exit: {}",
+            view.case_id, view.backend, view.exit_code
+        );
+        println!(
+            "steps: {} in {} ms ({:.1} steps/s) residual {:.4} cd {:.4} cl {:.4}",
+            view.steps, view.elapsed_ms, view.steps_per_sec, view.residual, view.cd, view.cl
+        );
+        if let Some(rss) = view.peak_rss_bytes {
+            println!("peak_rss: {}", format_bytes(rss));
+        }
+        println!("output: {} warnings: {}", view.output_dir, view.warnings);
+    }
+    Ok(EXIT_OK)
+}
+
+fn append_job_budget_args(cmd: &mut process::Command, budget: &JobBudget) {
+    if let Some(backend) = &budget.backend {
+        cmd.args(["--backend", backend]);
+    }
+    if let Some(duty) = budget.gpu_duty {
+        cmd.args(["--gpu-duty", &duty.to_string()]);
+    }
+    if let Some(ms) = budget.batch_target_ms {
+        cmd.args(["--batch-target-ms", &ms.to_string()]);
+    }
+    if let Some(threads) = budget.max_threads {
+        cmd.args(["--threads", &threads.to_string()]);
+    }
+    if let Some(unthrottled) = budget.unthrottled {
+        if unthrottled {
+            cmd.arg("--unthrottled");
+        }
+    }
+    if let Some(bytes) = budget.max_memory_bytes {
+        cmd.args(["--max-mem", &bytes.to_string()]);
+    }
+    if let Some(fraction) = budget.max_memory_fraction {
+        cmd.args(["--max-mem", &format!("{}%", (fraction * 100.0).round())]);
+    }
+}
+
+fn cmd_batch(
+    manifest_path: &Path,
+    json: bool,
+    out_root: Option<PathBuf>,
+    wait_lock: bool,
+    force: bool,
+) -> Result<i32, CliError> {
+    let (manifest, job_paths) = load_batch(manifest_path)?;
+    let out_root = out_root.unwrap_or_else(|| PathBuf::from("runs"));
+    fs::create_dir_all(&out_root)
+        .map_err(|e| CliError::Other(format!("failed to create {}: {e}", out_root.display())))?;
+    let batch_id = new_run_id("batch");
+    let events_path = out_root.join(format!("{batch_id}-events.jsonl"));
+    let events_file = Arc::new(Mutex::new(
+        fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&events_path)
+            .map_err(|e| CliError::Other(format!("failed to create events file: {e}")))?,
+    ));
+    let emit_event = |event: &serde_json::Value| -> Result<(), CliError> {
+        let line = compact_json(event)?;
+        if let Ok(mut f) = events_file.lock() {
+            let _ = writeln!(f, "{line}");
+            let _ = f.flush();
+        }
+        if !json {
+            println!("{line}");
+        }
+        Ok(())
+    };
+    let exe = std::env::current_exe()
+        .map_err(|e| CliError::Other(format!("failed to locate vortex binary: {e}")))?;
+    emit_event(
+        &serde_json::json!({"type": "batch_started", "batch_id": batch_id, "jobs": job_paths.len()}),
+    )?;
+
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    let mut ok_count = 0usize;
+    let mut failed_count = 0usize;
+    let mut first_failure_code = 0i32;
+    for (index, job_path) in job_paths.iter().enumerate() {
+        emit_event(
+            &serde_json::json!({"type": "job_started", "batch_id": batch_id, "index": index, "job": job_path.display().to_string()}),
+        )?;
+        let mut cmd = process::Command::new(&exe);
+        let stem = job_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| format!("job{index}"));
+        let batch_suffix = batch_id.trim_start_matches("batch-");
+        let job_run_id = format!("{}-{}-{}", safe_case_token(&stem), batch_suffix, index);
+        let job_out = out_root.join(&job_run_id);
+        cmd.arg("run").arg(job_path).arg("--json");
+        cmd.args(["--out", &job_out.to_string_lossy()]);
+        cmd.args(["--run-id", &job_run_id]);
+        if wait_lock {
+            cmd.arg("--wait");
+        }
+        if force {
+            cmd.arg("--force");
+        }
+        if let Some(budget) = &manifest.budget {
+            append_job_budget_args(&mut cmd, budget);
+        }
+        let output = cmd
+            .output()
+            .map_err(|e| CliError::Other(format!("failed to run job {index}: {e}")))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let exit_code = output.status.code().unwrap_or(EXIT_ERROR);
+        let parsed = serde_json::from_str::<ResultDocument>(stdout.trim());
+        let (job_id, status, error_code) = match &parsed {
+            Ok(doc) => (doc.summary.job_id.clone(), doc.summary.status.clone(), None),
+            Err(_) => {
+                let err_payload =
+                    serde_json::from_str::<contract::ErrorPayload>(stdout.trim()).ok();
+                let code = err_payload
+                    .as_ref()
+                    .map(|p| p.error.code.clone())
+                    .unwrap_or_else(|| "error".to_string());
+                let job_id = format!("job-{index}");
+                (job_id, "error".to_string(), Some(code))
+            }
+        };
+        if exit_code == 0 {
+            ok_count += 1;
+        } else {
+            failed_count += 1;
+            if first_failure_code == 0 {
+                first_failure_code = exit_code;
+            }
+        }
+        let event = serde_json::json!({
+            "type": "job_finished",
+            "batch_id": batch_id,
+            "index": index,
+            "job_id": job_id,
+            "status": status,
+            "exit_code": exit_code,
+            "error": error_code,
+        });
+        emit_event(&event)?;
+        results.push(event);
+    }
+    let exit_code = if failed_count == 0 {
+        EXIT_OK
+    } else {
+        first_failure_code
+    };
+    let summary = serde_json::json!({
+        "type": "batch_summary",
+        "batch_id": batch_id,
+        "jobs": results.len(),
+        "ok": ok_count,
+        "failed": failed_count,
+        "exit_code": exit_code,
+        "events_file": events_path.display().to_string(),
+    });
+    emit_event(&summary)?;
+    if json {
+        println!("{}", compact_json(&summary)?);
+    }
+    Ok(exit_code)
+}
+
+fn cmd_clean(dir: Option<PathBuf>, keep: usize, yes: bool, json: bool) -> Result<i32, CliError> {
+    let root = dir.unwrap_or_else(|| PathBuf::from("runs"));
+    if !root.exists() {
+        return Err(CliError::invalid_with(
+            "missing_dir",
+            format!("{} does not exist", root.display()),
+            Some("dir"),
+            Some("pass --dir to point at the runs directory".to_string()),
+        ));
+    }
+    let mut runs: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
+    for entry in fs::read_dir(&root)
+        .map_err(|e| CliError::Other(format!("failed to read {}: {e}", root.display())))?
+        .flatten()
+    {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let is_run = path.join("manifest.json").exists()
+            || path.join("result.json").exists()
+            || path.join("job.json").exists();
+        if !is_run {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        runs.push((path, modified));
+    }
+    runs.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut removed: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    for (idx, (path, _)) in runs.iter().enumerate() {
+        if idx < keep {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let manifest_path = path.join("manifest.json");
+        if let Ok(text) = fs::read_to_string(&manifest_path) {
+            if let Ok(m) = serde_json::from_str::<Manifest>(&text) {
+                if m.status == "running" && m.pid != process::id() && process_alive(m.pid) {
+                    skipped.push(format!("{name} (live PID {})", m.pid));
+                    continue;
+                }
+            }
+        }
+        if yes {
+            fs::remove_dir_all(path).map_err(|e| {
+                CliError::Other(format!("failed to remove {}: {e}", path.display()))
+            })?;
+            removed.push(name);
+        } else {
+            removed.push(name);
+        }
+    }
+    let removed = removed.into_iter().take(50).collect::<Vec<_>>();
+    let report = serde_json::json!({
+        "dir": root.display().to_string(),
+        "dry_run": !yes,
+        "keep": keep,
+        "candidates": removed,
+        "skipped_live": skipped,
+    });
+    if json {
+        println!("{}", compact_json(&report)?);
+    } else {
+        println!(
+            "{} {} candidates from {} (keep {})",
+            if yes { "Removed" } else { "Would remove" },
+            removed.len(),
+            root.display(),
+            keep
+        );
+        for name in &removed {
+            println!("  {name}");
+        }
+        for name in &skipped {
+            println!("  skipped live: {name}");
+        }
+        if !yes {
+            println!("dry run only; pass --yes to delete");
+        }
+    }
+    Ok(EXIT_OK)
 }
 
 fn cmd_validate() -> Result<(), String> {
@@ -919,7 +1684,11 @@ struct VvBenchmarkResult {
     elapsed_ms: u128,
 }
 
-fn run_engine_3d_steps(case: &CaseDocument, steps: u32, prefer_gpu: bool) -> (LbmEngine3D, SolverTelemetry) {
+fn run_engine_3d_steps(
+    case: &CaseDocument,
+    steps: u32,
+    prefer_gpu: bool,
+) -> (LbmEngine3D, SolverTelemetry) {
     let mut engine = LbmEngine3D::from_case(case, prefer_gpu);
     let chunk = 250u32;
     let mut rem = steps;
@@ -968,7 +1737,13 @@ fn cmd_vv_3d(prefer_gpu: bool, out_dir: &Path) -> Result<(), String> {
         };
         println!(
             "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
-            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            rec.name,
+            rec.grid,
+            rec.backend,
+            rec.steps,
+            rec.metric_name,
+            rec.measured,
+            rec.reference,
             if rec.passed { "PASS" } else { "FAIL" }
         );
         results.push(rec);
@@ -1004,7 +1779,13 @@ fn cmd_vv_3d(prefer_gpu: bool, out_dir: &Path) -> Result<(), String> {
         };
         println!(
             "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
-            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            rec.name,
+            rec.grid,
+            rec.backend,
+            rec.steps,
+            rec.metric_name,
+            rec.measured,
+            rec.reference,
             if rec.passed { "PASS" } else { "FAIL" }
         );
         results.push(rec);
@@ -1044,7 +1825,13 @@ fn cmd_vv_3d(prefer_gpu: bool, out_dir: &Path) -> Result<(), String> {
         };
         println!(
             "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
-            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            rec.name,
+            rec.grid,
+            rec.backend,
+            rec.steps,
+            rec.metric_name,
+            rec.measured,
+            rec.reference,
             if rec.passed { "PASS" } else { "FAIL" }
         );
         results.push(rec);
@@ -1089,7 +1876,13 @@ fn cmd_vv_3d(prefer_gpu: bool, out_dir: &Path) -> Result<(), String> {
         };
         println!(
             "| {} | {} | {} | {} | {} | {:.4} | {:.4} | {} |",
-            rec.name, rec.grid, rec.backend, rec.steps, rec.metric_name, rec.measured, rec.reference,
+            rec.name,
+            rec.grid,
+            rec.backend,
+            rec.steps,
+            rec.metric_name,
+            rec.measured,
+            rec.reference,
             if rec.passed { "PASS" } else { "FAIL" }
         );
         results.push(rec);
@@ -1184,56 +1977,127 @@ fn cmd_sod_tube(out_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
-    let cmd = match parse_args(env::args()) {
-        Ok(c) => c,
-        Err(msg) => {
-            eprintln!("Error: {msg}");
-            eprintln!("Run 'vortex --help' for usage.");
-            process::exit(2);
+fn emit_error(err: &CliError, json_mode: bool) {
+    if json_mode {
+        match compact_json(&err.to_payload()) {
+            Ok(text) => println!("{text}"),
+            Err(_) => println!(
+                "{{\"error\":{{\"code\":\"{}\",\"message\":\"error\",\"exit_code\":{}}}}}",
+                err.code(),
+                err.exit_code()
+            ),
         }
-    };
+    } else {
+        eprintln!("Error [{}]: {}", err.code(), err.message());
+        if let Some(hint) = err.hint() {
+            eprintln!("Hint: {hint}");
+        }
+    }
+}
 
-    let result = match cmd {
+fn dispatch(cmd: Command) -> Result<i32, CliError> {
+    match cmd {
         Command::Help => {
             print_help();
-            Ok(())
+            Ok(EXIT_OK)
         }
-        Command::Validate => cmd_validate(),
+        Command::Validate {
+            input: Some(path),
+            json,
+        } => cmd_validate_input(&path, json),
+        Command::Validate { input: None, .. } => {
+            cmd_validate().map_err(CliError::from).map(|_| EXIT_OK)
+        }
         Command::Vv3D {
             prefer_gpu,
             out_dir,
-        } => cmd_vv_3d(prefer_gpu, &out_dir),
-        Command::SodTube { out_dir } => cmd_sod_tube(&out_dir),
-        Command::InitCase { preset, out_path } => cmd_init_case(&preset, &out_path),
-        Command::Run {
-            case_path,
-            steps,
-            prefer_gpu,
-            out_dir,
-            avg_from,
-        } => cmd_run(&case_path, steps, prefer_gpu, out_dir, avg_from),
+        } => cmd_vv_3d(prefer_gpu, &out_dir)
+            .map_err(CliError::from)
+            .map(|_| EXIT_OK),
+        Command::SodTube { out_dir } => cmd_sod_tube(&out_dir)
+            .map_err(CliError::from)
+            .map(|_| EXIT_OK),
+        Command::InitCase { preset, out_path } => cmd_init_case(&preset, &out_path)
+            .map_err(CliError::from)
+            .map(|_| EXIT_OK),
+        Command::Run(args) => runner::run(&args),
         Command::Thermal {
             case_path,
             steps,
             prefer_gpu,
             out_dir,
-        } => cmd_thermal(&case_path, steps, prefer_gpu, out_dir),
+        } => {
+            let mut args = RunArgs::new(case_path);
+            args.steps = Some(steps);
+            args.out_dir = out_dir;
+            args.budget.backend = if prefer_gpu {
+                None
+            } else {
+                Some(RunBackend::Cpu)
+            };
+            args.analysis_override = Some("thermal".to_string());
+            runner::run(&args)
+        }
+        Command::Info { json } => cmd_info(json),
+        Command::Capabilities { .. } => cmd_capabilities(),
+        Command::Inspect { input, json } => cmd_inspect(&input, json),
+        Command::Plan(args) => cmd_plan(&args),
+        Command::Result {
+            target, json, full, ..
+        } => cmd_result(&target, json, full),
+        Command::Batch {
+            manifest,
+            json,
+            out_root,
+            wait_lock,
+            force,
+        } => cmd_batch(&manifest, json, out_root, wait_lock, force),
+        Command::Clean {
+            dir,
+            keep,
+            yes,
+            json,
+        } => cmd_clean(dir, keep, yes, json),
         Command::Cht {
             config_path,
             out_dir,
         } => vortex_lbm::cht::run_cht(
             config_path.to_string_lossy().as_ref(),
             out_dir.as_ref().map(|p| p.to_string_lossy()).as_deref(),
-        ),
-        Command::Steady { config_path } => vortex_lbm::steady::run_steady(
-            config_path.to_string_lossy().as_ref(),
-        ),
-    };
+        )
+        .map_err(CliError::from)
+        .map(|_| EXIT_OK),
+        Command::Steady { config_path } => {
+            vortex_lbm::steady::run_steady(config_path.to_string_lossy().as_ref())
+                .map_err(CliError::from)
+                .map(|_| EXIT_OK)
+        }
+    }
+}
 
-    if let Err(err) = result {
-        eprintln!("Error: {err}");
-        process::exit(1);
+fn main() {
+    let raw_args: Vec<String> = env::args().collect();
+    let json_requested = raw_args.iter().any(|a| a == "--json");
+    let cmd = match parse_args(raw_args) {
+        Ok(c) => c,
+        Err(msg) => {
+            let err = CliError::invalid_with(
+                "invalid_args",
+                msg,
+                None,
+                Some("run 'vortex --help' for usage".to_string()),
+            );
+            emit_error(&err, json_requested);
+            process::exit(EXIT_INVALID_INPUT);
+        }
+    };
+    let json_mode = cmd.json_requested();
+    match dispatch(cmd) {
+        Ok(code) => process::exit(code),
+        Err(err) => {
+            emit_error(&err, json_mode);
+            process::exit(err.exit_code());
+        }
     }
 }
 
@@ -1244,18 +2108,33 @@ mod tests {
     #[test]
     fn parses_validate_and_help() {
         let cmd = parse_args(["vortex", "validate"].map(str::to_string)).unwrap();
-        assert_eq!(cmd, Command::Validate);
+        assert_eq!(
+            cmd,
+            Command::Validate {
+                input: None,
+                json: false
+            }
+        );
 
         let help = parse_args(["vortex", "--help"].map(str::to_string)).unwrap();
         assert_eq!(help, Command::Help);
+
+        let validate_file =
+            parse_args(["vortex", "validate", "job.json", "--json"].map(str::to_string)).unwrap();
+        assert_eq!(
+            validate_file,
+            Command::Validate {
+                input: Some(PathBuf::from("job.json")),
+                json: true
+            }
+        );
     }
 
     #[test]
     fn parses_init_case_and_run_flags() {
-        let init = parse_args(
-            ["vortex", "init-case", "cavity", "cases/cav.json"].map(str::to_string),
-        )
-        .unwrap();
+        let init =
+            parse_args(["vortex", "init-case", "cavity", "cases/cav.json"].map(str::to_string))
+                .unwrap();
         assert_eq!(
             init,
             Command::InitCase {
@@ -1274,20 +2153,89 @@ mod tests {
                 "--cpu",
                 "--out",
                 "out_dir",
+                "--json",
+                "--force",
+                "--wait",
+                "--timeout-secs",
+                "30",
+                "--threads",
+                "4",
             ]
             .map(str::to_string),
         )
         .unwrap();
+        match run {
+            Command::Run(args) => {
+                assert_eq!(args.input, PathBuf::from("cases/cav.json"));
+                assert_eq!(args.steps, Some(500));
+                assert_eq!(args.budget.backend, Some(RunBackend::Cpu));
+                assert_eq!(args.out_dir, Some(PathBuf::from("out_dir")));
+                assert!(args.json && args.force && args.wait_lock);
+                assert_eq!(args.timeout_secs, Some(30));
+                assert_eq!(args.budget.threads, Some(4));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_plan_and_agent_verbs() {
+        let cmd = parse_args(
+            [
+                "vortex",
+                "plan",
+                "job.json",
+                "--json",
+                "--unthrottled",
+                "--backend",
+                "gpu",
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        match cmd {
+            Command::Plan(args) => {
+                assert_eq!(args.input, PathBuf::from("job.json"));
+                assert!(args.json);
+                assert!(args.budget.unthrottled);
+                assert_eq!(args.budget.backend, Some(RunBackend::Gpu));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let info = parse_args(["vortex", "capabilities", "--json"].map(str::to_string)).unwrap();
+        assert_eq!(info, Command::Capabilities { json: true });
+
+        let inspect = parse_args(["vortex", "inspect", "job.json"].map(str::to_string)).unwrap();
         assert_eq!(
-            run,
-            Command::Run {
-                case_path: PathBuf::from("cases/cav.json"),
-                steps: 500,
-                prefer_gpu: false,
-                out_dir: Some(PathBuf::from("out_dir")),
-                avg_from: 0,
+            inspect,
+            Command::Inspect {
+                input: PathBuf::from("job.json"),
+                json: false
             }
         );
+
+        let result =
+            parse_args(["vortex", "result", "abc-123", "--json"].map(str::to_string)).unwrap();
+        assert_eq!(
+            result,
+            Command::Result {
+                target: "abc-123".to_string(),
+                json: true,
+                summary: false,
+                full: false
+            }
+        );
+
+        let plan = parse_args(["vortex", "plan", "x.json", "--max-mem", "50%"].map(str::to_string))
+            .unwrap();
+        match plan {
+            Command::Plan(args) => {
+                assert_eq!(args.budget.max_mem_fraction, Some(0.5));
+                assert_eq!(args.budget.max_mem_bytes, None);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 
     #[test]
@@ -1341,10 +2289,8 @@ mod tests {
 
     #[test]
     fn parses_vv_3d_flags_and_formats_surface_vtk() {
-        let cmd = parse_args(
-            ["vortex", "vv-3d", "--cpu", "--out", "out_vv"].map(str::to_string),
-        )
-        .unwrap();
+        let cmd = parse_args(["vortex", "vv-3d", "--cpu", "--out", "out_vv"].map(str::to_string))
+            .unwrap();
         assert_eq!(
             cmd,
             Command::Vv3D {
@@ -1379,16 +2325,18 @@ mod tests {
     }
 }
 
-
 fn write_thermal_2d_bin(path: &Path, snap: &ThermalSnapshot2D) -> Result<(), String> {
     use std::io::Write;
-    let file = fs::File::create(path)
-        .map_err(|e| format!("failed to create {}: {e}", path.display()))?;
+    let file =
+        fs::File::create(path).map_err(|e| format!("failed to create {}: {e}", path.display()))?;
     let mut w = std::io::BufWriter::new(file);
     w.write_all(b"T2D1").map_err(|e| e.to_string())?;
-    w.write_all(&snap.nx.to_le_bytes()).map_err(|e| e.to_string())?;
-    w.write_all(&snap.ny.to_le_bytes()).map_err(|e| e.to_string())?;
-    w.write_all(&snap.step.to_le_bytes()).map_err(|e| e.to_string())?;
+    w.write_all(&snap.nx.to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    w.write_all(&snap.ny.to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    w.write_all(&snap.step.to_le_bytes())
+        .map_err(|e| e.to_string())?;
     for slice in [&snap.u, &snap.v, &snap.theta] {
         for &val in slice {
             w.write_all(&val.to_le_bytes()).map_err(|e| e.to_string())?;
@@ -1396,79 +2344,5 @@ fn write_thermal_2d_bin(path: &Path, snap: &ThermalSnapshot2D) -> Result<(), Str
     }
     w.write_all(&snap.solid).map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-fn cmd_thermal(
-    case_path: &Path,
-    steps: u32,
-    prefer_gpu: bool,
-    out_dir: Option<PathBuf>,
-) -> Result<(), String> {
-    let raw = fs::read_to_string(case_path)
-        .map_err(|e| format!("failed to read {}: {e}", case_path.display()))?;
-    let case: CaseDocument = serde_json::from_str(&raw)
-        .map_err(|e| format!("failed to parse {}: {e}", case_path.display()))?;
-    if case.dimension != Dimension::D2 {
-        return Err("vortex thermal currently supports Dimension::D2 cases".to_string());
-    }
-    let cfg = ThermalConfig2D::from_case(&case)?;
-    let target_dir = out_dir.unwrap_or_else(|| PathBuf::from("output").join(safe_case_token(&case.id)));
-    fs::create_dir_all(&target_dir)
-        .map_err(|e| format!("failed to create {}: {e}", target_dir.display()))?;
-    let start = Instant::now();
-    let (mut snap, backend): (ThermalSnapshot2D, String) = if prefer_gpu {
-        if let Some(mut gpu) = GpuThermalSolver2D::try_new(cfg.clone()) {
-            let backend = gpu.backend_label().to_string();
-            let mut remaining = steps;
-            let mut last = gpu.snapshot();
-            while remaining > 0 {
-                let batch = remaining.min(250);
-                last = gpu.step(batch);
-                remaining -= batch;
-                if gpu.diverged {
-                    break;
-                }
-            }
-            (last, backend)
-        } else {
-            let mut cpu = CpuThermalSolver2D::new(cfg.clone());
-            let last = cpu.step(steps);
-            (last, "CPU-THERMAL-2D (rayon, GPU declined)".to_string())
-        }
-    } else {
-        let mut cpu = CpuThermalSolver2D::new(cfg.clone());
-        let last = cpu.step(steps);
-        (last, "CPU-THERMAL-2D (rayon)".to_string())
-    };
-    write_thermal_2d_bin(&target_dir.join("thermal_2d.bin"), &snap)?;
-    let meta = serde_json::json!({
-        "case_id": case.id,
-        "case_name": case.name,
-        "backend": backend,
-        "nx": snap.nx,
-        "ny": snap.ny,
-        "dx_m": cfg.dx_m,
-        "dt_s": cfg.dt_s,
-        "tau": cfg.tau,
-        "tau_t": cfg.tau_t,
-        "buoyancy_y_lat": cfg.buoyancy_y,
-        "u_inflow_lat": cfg.u_inflow,
-        "u_phys": cfg.u_phys,
-        "ambient_temp": cfg.ambient_temp,
-        "wall_temp": cfg.wall_temp,
-        "delta_t_ref": cfg.delta_t_ref,
-        "axisymmetric": cfg.axisymmetric,
-        "steps": snap.step,
-        "max_speed": snap.max_speed,
-        "max_theta": snap.max_theta,
-        "residual": snap.residual,
-        "diverged": false,
-        "elapsed_ms": start.elapsed().as_millis() as u64
-    });
-    fs::write(target_dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap())
-        .map_err(|e| e.to_string())?;
-    println!("Thermal 2D run complete: {} steps, backend {}, max_theta {:.4}, max_speed {:.4}",
-        snap.step, meta["backend"], snap.max_theta, snap.max_speed);
     Ok(())
 }
