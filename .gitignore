@@ -29,3 +29,6 @@ web/.vite/
 
 # Agent run artifacts (runs/<run_id>/)
 runs/
+
+# Web build staging directory (synced into docs/ by scripts/build_site.sh)
+web/dist/

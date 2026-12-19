@@ -68,16 +68,21 @@ snapshots are byte-identical across duty cycles. See
 ```text
 AK-Vortex/
 ├── crates/
-│   ├── vortex-ir/      # Solver-agnostic 2D/3D CaseDocument, STL/STEP geometry, BCs, Field IR
-│   ├── vortex-lbm/     # Pure-Rust wgpu GPU + rayon CPU LBM solver (MRT, LES, Bouzidi/IBM)
-│   └── vortex-cli/     # Headless CLI (vortex run, init-case, validate)
-├── cad/                # Parametric 3D CAD geometry sources (.geo, .step, .stl)
-├── cases/              # Reproducible JSON case configurations
-├── scripts/            # Python post-processing and plotting scripts
-└── docs/               # Verification & Validation report website
+│   ├── vortex-ir/         # Solver-agnostic 2D/3D CaseDocument, STL/STEP geometry, BCs, Field IR
+│   ├── vortex-lbm/        # Pure-Rust wgpu GPU + rayon CPU LBM solver (MRT, LES, Bouzidi/IBM)
+│   ├── vortex-compressible/ # 3D compressible FVM Euler/HLLC solver
+│   └── vortex-cli/        # Headless CLI (vortex plan/run/result/batch, validate)
+├── web/                   # React + Vite report SPA (source: pages, components, public/assets)
+├── cad/                   # Parametric 3D CAD geometry sources (.geo, .step, .stl)
+├── cases/                 # Reproducible JSON case configurations
+├── scripts/               # Post-processing, plotting and site build scripts (build_site.sh)
+├── schema/                # job and result JSON schemas
+└── docs/                  # GitHub Pages root: authored *.md plus generated SPA output
 ```
 
 Legacy v2 history (C++20 solver `src/`, Tauri `cf-desktop/`, GPUI `vortex-app`, and `pinn/`) is preserved on the `archive/v2-desktop-and-cpp` git tag.
+
+**Report site layout:** `web/` is the source for the report SPA. `scripts/build_site.sh` runs `npm run build` into the staging directory `web/dist` and syncs it into `docs/`, replacing generated files while preserving the authored `docs/*.md`. `web/public/assets` is the single source for static binaries (images, mesh JSON, FSI figures); `docs/assets` is the committed generated mirror served by GitHub Pages. Do not hand-edit generated files under `docs/`.
 
 ---
 

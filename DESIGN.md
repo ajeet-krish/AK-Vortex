@@ -36,20 +36,22 @@ Light mode is the default, with a persistent Light/Dark toggle stored in `localS
 
 ## 5. Layout, Navigation & Density
 - **Top Bar:** Sticky `48px` (`h-12`) monograph header with `Contents` slide-over drawer trigger, `AK-Vortex` home link, centered running chapter indicator (`CH. XX` + italic chapter title), `Search ⌘K` trigger, GitHub link, and Light/Dark theme toggle.
-- **Chapter Structure (13 Chapters):**
+- **Chapter Structure (15 Chapters, source of truth `web/src/lib/navItems.ts`):**
   - `CH. 00` (`/`) Overview & Architecture
   - `CH. 01` (`/reentry-capsule`) Supersonic Blunt Re-entry Capsule (`Ma = 3.0`)
   - `CH. 02` (`/dsi-sduct`) Supersonic DSI & S-Duct Fighter Intake (`Ma = 1.6`)
-  - `CH. 03` (`/venturi-diffuser`) Formula Underbody Venturi & Straked Diffuser
-  - `CH. 04` (`/tesla-valve`) 3D Multi-Stage Tesla Valve Fluidic Diode
+  - `CH. 03` (`/venturi-diffuser`) Formula Underbody Venturi & Diffuser
+  - `CH. 04` (`/tesla-valve`) 3D Multi-Stage Tesla Valve Diode
   - `CH. 05` (`/uav-wing`) 3D Swept UAV Wing with Winglet
   - `CH. 06` (`/rear-wing-drs`) Motorsport Rear Wing & DRS Flap
   - `CH. 07` (`/ducted-fan`) 3D Ducted Fan Shroud & Stators
   - `CH. 08` (`/finned-actuator`) 3D Finned Robotics Actuator Housing
   - `CH. 09` (`/grid-fin`) Supersonic Titanium Grid Fin (`Ma = 2.5`)
-  - `CH. 10` (`/benchmarks-2d`) 2D Incompressible Benchmarks
-  - `CH. 11` (`/benchmarks-3d`) 3D Incompressible Benchmarks
-  - `CH. 12` (`/benchmarks-compressible`) 3D Compressible Benchmarks & Scorecard
+  - `CH. 10` (`/rocket-injector`) Liquid Rocket Injector Manifold & Faceplate
+  - `CH. 11` (`/gt-wing-fsi`) GT Swan-Neck Rear Wing (One-Way FSI)
+  - `CH. 12` (`/benchmarks-2d`) 2D Incompressible Benchmarks
+  - `CH. 13` (`/benchmarks-3d`) 3D Incompressible Benchmarks
+  - `CH. 14` (`/benchmarks-compressible`) 3D Compressible Benchmarks & Scorecard
 - **Footer:** Previous / Next chapter navigation links at the bottom of every page.
 
 ## 6. Hero / Focal Moment

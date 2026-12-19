@@ -1,5 +1,7 @@
 # AK-Vortex 2.0 Architecture (`ARCHITECTURE_V2.md`)
 
+> **Historical document.** This describes AK-Vortex 2.0. The GPUI desktop crates named here (`vortex-app`, `vortex-render`, `vortex-pinn`, `vortex-openfoam`, `vortex-agent`) were removed in AK-Vortex 3.0 and archived under git tag `archive/v2-desktop-and-cpp`. The current workspace is the pure-Rust `crates/vortex-ir`, `crates/vortex-lbm`, `crates/vortex-compressible`, and `crates/vortex-cli`, plus the `web/` report SPA built into `docs/`. See `README.md` and `docs/ROADMAP_V3.md`.
+
 ## 1. Overview & Motivation
 AK-Vortex 1.x proved the D2Q9 LBM solver, validation benchmarks (Ghia cavity, Armaly step, Blasius flat plate, ISO 5167 orifice, urban canyon), and PyTorch Fourier-PINN surrogates. However, the desktop stack (`Tauri + C++ FFI + disk JSON/binary IPC + Python matplotlib subprocess`) hit architectural limits:
 - Global mutable C++ state (`NX`, `NY`, `g_case`, `g_use_les`) prevented concurrent cases and safe agent-driven parameter sweeps.

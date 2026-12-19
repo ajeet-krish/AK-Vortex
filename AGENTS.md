@@ -1,5 +1,7 @@
 # Project Context, AK-Vortex: High-Performance C++ Lattice Boltzmann CFD Solver
 
+> **Current state (AK-Vortex 3.0):** the active workspace is pure Rust: `crates/vortex-ir`, `crates/vortex-lbm`, `crates/vortex-compressible`, `crates/vortex-cli`, plus the `web/` React + Vite report SPA that builds into `docs/` (`scripts/build_site.sh`). Agent workflow and budget docs: `docs/AGENT_USAGE.md`, `docs/HARDWARE_BUDGET.md`, `skills/ak-vortex/SKILL.md`. The C++20 solver, Tauri `cf-desktop/`, GPUI app, and PINN/C++ sections later in this file are historical and archived under git tag `archive/v2-desktop-and-cpp`; they are not active code or build targets.
+
 ## Style Rules
 - **No em dashes** in any file. Use two regular hyphens (--) instead of ---, &mdash;, &ndash;, or literal Unicode em dash.
 - **C++ code style**: 4-space indentation, K&R braces, no tabs, no trailing whitespace.

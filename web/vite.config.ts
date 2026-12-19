@@ -6,8 +6,8 @@ export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: '../docs',
-    emptyOutDir: false,
+    outDir: 'dist',
+    emptyOutDir: true,
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
