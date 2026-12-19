@@ -1,8 +1,0 @@
-# Copy to vortex.toml to change budget defaults for runs in this directory.
-# Precedence: defaults < vortex.toml < VORTEX_* env vars < job budget < CLI flags.
-gpu_duty = 0.6
-batch_target_ms = 30
-# max_threads = 8            # default: physical cores minus one
-max_memory_fraction = 0.6
-# max_memory_bytes = 3221225472
-backend = "auto"             # auto | cpu | gpu | low-power

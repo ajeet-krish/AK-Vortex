@@ -1,0 +1,7 @@
+{
+  "product": "vortex-cfd",
+  "version": "v0.1.0",
+  "source_commit": "294913d",
+  "repository": "https://github.com/ajeet-krish/vortex-cfd",
+  "note": "Case studies in this repository were produced before the split and are pinned to this solver snapshot. Update deliberately when re-running studies."
+}
