@@ -14,6 +14,7 @@ pub struct CpuLbmSolver {
     v: Vec<f32>,
     rho: Vec<f32>,
     prev_speed: Vec<f32>,
+    initial_mass: f64,
     pub step: u64,
     pub diverged: bool,
     cancel: Arc<AtomicBool>,
@@ -26,6 +27,7 @@ impl CpuLbmSolver {
 
     /// Build a CPU solver sharing the caller's cancellation flag.
     pub fn new_with_cancel(config: LbmConfig, cancel: Arc<AtomicBool>) -> Self {
+        crate::budget::ensure_safe_global_thread_pool();
         let n_cells = (config.nx * config.ny) as usize;
         let mut f = vec![0.0f32; n_cells * NUM_DIRS];
         let u = vec![0.0f32; n_cells];
@@ -45,6 +47,11 @@ impl CpuLbmSolver {
         }
 
         let f_next = f.clone();
+        let initial_mass = config
+            .solid_mask
+            .iter()
+            .filter(|&&s| s == 0)
+            .count() as f64;
         Self {
             config,
             f,
@@ -53,6 +60,7 @@ impl CpuLbmSolver {
             v,
             rho,
             prev_speed,
+            initial_mass,
             step: 0,
             diverged: false,
             cancel,
@@ -270,6 +278,48 @@ impl CpuLbmSolver {
             self.diverged = diverged;
         }
 
+        // Explicit global mass correction for confined channel flows: the
+        // open outlet can accumulate a small net mass error over long runs.
+        // Every 50 steps rescale the fluid populations by the ratio of target
+        // to current mass. Scaling all populations multiplies density and
+        // momentum equally, so velocities are unchanged.
+        if !diverged
+            && self.config.mode == CaseMode::ChannelFlow
+            && self.step % 50 == 0
+            && self.initial_mass > 0.0
+        {
+            let nx = self.config.nx as usize;
+            let ny = self.config.ny as usize;
+            let n = nx * ny;
+            let mut mass = 0.0f64;
+            for idx in 0..n {
+                if self.config.solid_mask[idx] != 0 {
+                    continue;
+                }
+                let base = idx * NUM_DIRS;
+                for i in 0..NUM_DIRS {
+                    mass += self.f[base + i] as f64;
+                }
+            }
+            if mass > 1e-9 {
+                let scale = (self.initial_mass / mass) as f32;
+                if scale.is_finite() && scale > 0.0 {
+                    for idx in 0..n {
+                        if self.config.solid_mask[idx] != 0 {
+                            continue;
+                        }
+                        let base = idx * NUM_DIRS;
+                        for i in 0..NUM_DIRS {
+                            self.f[base + i] *= scale;
+                        }
+                        if self.rho[idx].is_finite() {
+                            self.rho[idx] *= scale;
+                        }
+                    }
+                }
+            }
+        }
+
         let residual = if norm_sq > 1e-18 {
             (diff_sq / norm_sq).sqrt() as f32
         } else {
@@ -377,21 +427,38 @@ impl CpuLbmSolver {
             self.rho[idx] = r;
         }
 
-        // East outlet (x = nx - 1). Only the populations arriving from outside
-        // need prescribing: directions with cx = -1, which is 3, 6 and 7. They are
-        // taken from the neighbouring interior node so mass leaves the domain
-        // instead of reflecting back into it.
-        let leftward = [3usize, 6, 7];
+        // East outlet (x = nx - 1). Non-equilibrium extrapolation: take the
+        // interior neighbour state (density and velocity) and extend it to the
+        // boundary, replacing the incoming directions (3, 6, 7) with their
+        // equilibrium value plus the neighbour's non-equilibrium part. This
+        // replaces the old copy of incoming populations from nx-2, which added
+        // 13 percent mass on the step case and 55 percent on the orifice.
         for y in 1..ny - 1 {
             let idx = y * nx + (nx - 1);
             if self.config.solid_mask[idx] != 0 {
                 continue;
             }
-            let dst = idx * NUM_DIRS;
-            let src = (y * nx + (nx - 2)) * NUM_DIRS;
-            for &i in &leftward {
-                self.f[dst + i] = self.f[src + i];
+            let base = idx * NUM_DIRS;
+            let nb = (idx - 1) * NUM_DIRS;
+            let mut rn = 0.0f32;
+            let mut un = 0.0f32;
+            let mut vn = 0.0f32;
+            for i in 0..NUM_DIRS {
+                let fv = self.f[nb + i];
+                rn += fv;
+                un += fv * (CX[i] as f32);
+                vn += fv * (CY[i] as f32);
             }
+            let inv = if rn > 1e-6 { 1.0 / rn } else { 1.0 };
+            un *= inv;
+            vn *= inv;
+            let u_b = un.clamp(-0.5, 0.5);
+            for &i in &[3usize, 6, 7] {
+                self.f[base + i] = feq(i, rn, u_b, 0.0) + (self.f[nb + i] - feq(i, rn, un, vn));
+            }
+            self.u[idx] = u_b;
+            self.v[idx] = 0.0;
+            self.rho[idx] = rn;
         }
 
         // North and South boundaries. External-flow cases keep the free-slip

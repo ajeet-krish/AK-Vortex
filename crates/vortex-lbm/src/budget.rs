@@ -472,17 +472,45 @@ pub fn sleep_with_cancel(dur: Duration, cancel: &AtomicBool) {
     }
 }
 
-/// Resolve CPU threads: explicit request, else physical cores minus one, else
-/// available parallelism minus one. Always at least one.
+/// Default CPU thread cap when the caller does not request a count.
+///
+/// A quarter of the logical cores, clamped to 1..=4, leaving most of the
+/// machine free so laptops stay cool and responsive.
+pub fn safe_default_threads(cores: Option<usize>) -> usize {
+    let cores = cores
+        .filter(|&c| c > 0)
+        .or_else(|| std::thread::available_parallelism().ok().map(|n| n.get()))
+        .unwrap_or(1);
+    (cores / 4).clamp(1, 4)
+}
+
+/// Resolve CPU threads: explicit request, else a safe default (a quarter of the
+/// cores, 1 to 4) so a laptop is never saturated. Always at least one.
 pub fn effective_threads(requested: usize, physical_cores: Option<usize>) -> usize {
     if requested > 0 {
         return requested;
     }
-    let cores = physical_cores
-        .filter(|&c| c > 0)
-        .or_else(|| std::thread::available_parallelism().ok().map(|n| n.get()))
-        .unwrap_or(1);
-    cores.saturating_sub(1).max(1)
+    safe_default_threads(physical_cores)
+}
+
+/// Cap the process-wide rayon pool when the embedding application has not
+/// configured one. Explicit `VORTEX_THREADS` or `RAYON_NUM_THREADS` wins, and
+/// an already initialized global pool is left untouched.
+pub fn ensure_safe_global_thread_pool() {
+    use std::sync::Once;
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        if std::env::var_os("VORTEX_THREADS").is_some()
+            || std::env::var_os("RAYON_NUM_THREADS").is_some()
+        {
+            return;
+        }
+        let threads = safe_default_threads(None);
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("vortex-worker-{i}"))
+            .build_global();
+    });
 }
 
 /// Build a named rayon pool with the resolved thread count.
@@ -636,8 +664,9 @@ mod tests {
     }
 
     #[test]
-    fn threads_default_to_physical_minus_one() {
-        assert_eq!(effective_threads(0, Some(10)), 9);
+    fn threads_default_to_a_safe_quarter_of_cores() {
+        assert_eq!(effective_threads(0, Some(10)), 2);
+        assert_eq!(effective_threads(0, Some(16)), 4);
         assert_eq!(effective_threads(0, Some(1)), 1);
         assert_eq!(effective_threads(4, Some(10)), 4);
         assert_eq!(RunBudget::unthrottled().duty(), 1.0);

@@ -26,6 +26,9 @@ jobs:
       - name: Run CLI validation smoke suite
         run: cargo run -p vortex-cli -- validate
 
+      - name: Check diagnostics registry
+        run: python3 scripts/check_diagnostics_registry.py
+
   web:
     name: Report SPA build and asset check
     runs-on: ubuntu-latest

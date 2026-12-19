@@ -745,6 +745,15 @@ impl GpuLbmSolver3D {
         }
     }
 
+    pub fn total_mass(&self) -> f64 {
+        self.last_macro
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| self.config.solid_mask[*idx] == 0)
+            .map(|(_, m)| m[3] as f64)
+            .sum()
+    }
+
     pub fn snapshot_3d(&self) -> FieldSnapshot3D {
         let n = self.last_macro.len();
         let mut u = Vec::with_capacity(n);

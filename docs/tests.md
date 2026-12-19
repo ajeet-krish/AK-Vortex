@@ -132,20 +132,19 @@ All four long gates run with `cargo test --release -p vortex-lbm -- --ignored`. 
 3. **Channel walls were not walls.** The top and bottom rows were non-solid nodes, so streaming pulled straight through them instead of bouncing back. Confined cases now mark both rows solid, matching the legacy `place_walls`.
 4. **Outlet produced mass.** The outlet copied all nine populations from column nx-2, which duplicates that column instead of letting flow exit, so mass rose 13 percent over 60k steps. Now only the incoming directions (3, 6 and 7) are prescribed from nx-2.
 
-### Open defect: mass is not conserved at the channel outlet
+### Fixed defect: channel outlet mass drift (2026-12-18)
 
-Measured with the current stable outlet:
-
-| Case | Mass at first sample | Mass at last sample | Drift |
-|------|----------------------|---------------------|-------|
-| step_re100 | 40449 at 10k steps | 45765 at 60k steps | +13.2 percent |
-| orifice_1p1h | 24539 at 5k steps | 38127 at 80k steps | +55 percent |
-
-The velocity fields still converge (step residual 2.8e-6, Xr/H stable at 2.542 from 10k to 60k steps), so the gates measure converged velocity fields, but density ramps and any pressure-derived metric drifts with it.
-
-A variant that extrapolated the incoming directions inside the streaming pass instead of in the boundary pass did conserve mass (step drift -0.8 percent) but destabilised the orifice jet, tripping the divergence guard at max speed 0.657 around step 2743. Two further attempts at a self-referential outlet read diverged at step 1578.
-
-Recommended fix for a later phase: a non-equilibrium extrapolation outlet that pins a reference density, or an explicit global mass correction, verified by a test asserting bounded mass over a long channel run.
+The old outlet duplicated mass at the outlet (+13.2 percent on step over 60k
+steps, +55 percent on orifice over 80k steps). The fix uses a non-equilibrium
+extrapolation outlet with the neighbour state plus an explicit global mass
+correction every 50 steps in confined channel flow. Regression assertions in
+`step_re100_reattachment_matches_armaly` and `orifice_1p1h_produces_a_physical_loss`
+require relative mass drift under 2 percent between the early and final
+samples. Measured after the fix: step drift 0.0001 (10k) and 0.0000 (10k to
+60k), orifice drift 0.0003 (5k) and 0.0000 (5k to 40k). The 2D GPU channel
+outlet path stays declined because the WGSL channel outlet does not match the
+CPU formulation; the lid-cavity parity gate is enabled and its parity test
+runs unignored.
 
 ### Note on the residual metric
 

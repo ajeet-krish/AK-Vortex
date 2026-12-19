@@ -26,9 +26,14 @@ use vortex_lbm::{
     LockError, ProgressCallback, RunBackend, RunBudget, RunSummary,
 };
 
+use crate::checks::{
+    build_plan_spec, case_hash, evaluate_deliverables, evaluate_verification, history_to_jsonl,
+    plan_hash, resolve_envelope, write_history_plots, VerificationInputs,
+};
 use crate::contract::{
-    atomic_write, compact_json, is_safe_run_id, new_run_id, now_unix, CliError, Manifest,
-    ResultDocument, EXIT_CANCELLED, EXIT_DIVERGED, EXIT_OK,
+    atomic_write, compact_json, is_safe_run_id, new_run_id, now_unix, ApprovalRecord, CliError,
+    Conventions, DeliverableStatus, Diagnostic, EnvelopeReport, HistoryRow, Manifest, PlotArtifact,
+    Provenance, ResultDocument, VerificationReport, EXIT_CANCELLED, EXIT_DIVERGED, EXIT_OK,
 };
 use crate::job::{apply_job_budget, load_input, resolved_job, validate_input, Input};
 use crate::resources::{current_rss_bytes, probe_system, process_alive, SystemResources};
@@ -288,6 +293,8 @@ struct ExecOutcome {
     outputs: Vec<String>,
     flux_history: Vec<serde_json::Value>,
     force_history: Vec<serde_json::Value>,
+    history: Vec<HistoryRow>,
+    conventions: Conventions,
 }
 
 fn grid_for_summary(case: &CaseDocument) -> [u32; 3] {
@@ -348,6 +355,24 @@ fn exec_lbm_2d(
     let mut engine = LbmEngine::from_case_with_budget(case, prefer_gpu, budget.clone());
     engine.set_progress(logger.progress_callback());
     let backend = engine.backend_label().to_string();
+    let mut conventions = crate::checks::base_conventions(case, "lbm");
+    {
+        let cfg = engine.config();
+        conventions.model = format!("LBM D2Q9 MRT (tau={:.4}, les={})", cfg.tau, cfg.use_les);
+        conventions.tau = Some(cfg.tau);
+        conventions.les = cfg.use_les;
+        conventions.les_cs = Some(cfg.cs_smagorinsky);
+        conventions.char_length_lattice = Some(cfg.char_length as f64);
+        conventions.u_ref_lattice = cfg.u_inflow as f64;
+    }
+    let mut history = vec![HistoryRow {
+        step: 0,
+        residual: 0.0,
+        max_speed: 0.0,
+        mass: engine.total_mass(),
+        cd: 0.0,
+        cl: 0.0,
+    }];
     logger.log(format!(
         "backend={backend} grid={}x{}",
         case.grid.nx, case.grid.ny
@@ -361,6 +386,14 @@ fn exec_lbm_2d(
         let batch = remaining.min(250);
         last_tel = pool.install(|| engine.step(batch));
         remaining -= batch;
+        history.push(HistoryRow {
+            step: last_tel.step,
+            residual: last_tel.residual,
+            max_speed: last_tel.max_speed,
+            mass: engine.total_mass(),
+            cd: last_tel.cd,
+            cl: last_tel.cl,
+        });
         logger.log_quiet(format!(
             "progress step={} max_speed={:.5}",
             last_tel.step, last_tel.max_speed
@@ -394,6 +427,8 @@ fn exec_lbm_2d(
         outputs: vec!["snapshot.json".to_string(), "field.vtk".to_string()],
         flux_history: Vec::new(),
         force_history: Vec::new(),
+        history,
+        conventions,
     })
 }
 
@@ -408,6 +443,20 @@ fn exec_compressible_3d(
     let cfg = CompressibleConfig3D::from_case(case);
     let mut solver = CompressibleSolver3D::new(cfg);
     let backend = "Compressible-FVM-3D (HLLC/MUSCL)".to_string();
+    let mut conventions = crate::checks::base_conventions(case, "compressible");
+    conventions.model = format!(
+        "Compressible FVM Euler HLLC/MUSCL (Mach={:.2}, gamma={:.3})",
+        case.fluid.mach, case.fluid.gamma
+    );
+    conventions.notes.push("mass is integrated conservative density".to_string());
+    let mut history = vec![HistoryRow {
+        step: 0,
+        residual: 0.0,
+        max_speed: 0.0,
+        mass: solver.total_mass(),
+        cd: 0.0,
+        cl: 0.0,
+    }];
     logger.log(format!(
         "backend={backend} grid={}x{}x{}",
         case.grid.nx, case.grid.ny, case.grid.nz
@@ -421,6 +470,14 @@ fn exec_compressible_3d(
         let batch = remaining.min(250);
         last_tel = pool.install(|| solver.step(batch));
         remaining -= batch;
+        history.push(HistoryRow {
+            step: last_tel.step,
+            residual: last_tel.residual,
+            max_speed: last_tel.max_speed,
+            mass: solver.total_mass(),
+            cd: last_tel.cd,
+            cl: last_tel.cl,
+        });
         logger.log_quiet(format!(
             "progress step={} max_speed={:.5}",
             last_tel.step, last_tel.max_speed
@@ -466,6 +523,10 @@ fn exec_compressible_3d(
         atomic_write(&target_dir.join("surface_cp.vtk"), surf_vtk.as_bytes())?;
         outputs.push("surface_cp.json".to_string());
         outputs.push("surface_cp.vtk".to_string());
+        if let Some(last) = history.last_mut() {
+            last.cd = last_tel.cd;
+            last.cl = last_tel.cl;
+        }
     }
     let cancelled = budget.cancel.load(Ordering::Relaxed)
         && last_tel.step < u64::from(steps)
@@ -482,6 +543,8 @@ fn exec_compressible_3d(
         outputs,
         flux_history: Vec::new(),
         force_history: Vec::new(),
+        history,
+        conventions,
     })
 }
 
@@ -498,6 +561,28 @@ fn exec_lbm_3d(
     let mut engine = LbmEngine3D::from_case_with_budget(case, prefer_gpu, budget.clone());
     engine.set_progress(logger.progress_callback());
     let backend = engine.backend_label().to_string();
+    let mut conventions = crate::checks::base_conventions(case, "lbm");
+    {
+        let cfg = engine.config();
+        conventions.model = format!(
+            "LBM D3Q19 regularized (tau={:.4}, les={}, trt={})",
+            cfg.tau, cfg.use_les, cfg.trt
+        );
+        conventions.tau = Some(cfg.tau);
+        conventions.les = cfg.use_les;
+        conventions.les_cs = Some(cfg.cs_smagorinsky);
+        conventions.char_length_lattice = Some(cfg.char_length as f64);
+        conventions.ref_area_lattice = Some(cfg.ref_area as f64);
+        conventions.u_ref_lattice = cfg.u_inflow as f64;
+    }
+    let mut history = vec![HistoryRow {
+        step: 0,
+        residual: 0.0,
+        max_speed: 0.0,
+        mass: engine.total_mass(),
+        cd: 0.0,
+        cl: 0.0,
+    }];
     logger.log(format!(
         "backend={backend} grid={}x{}x{}",
         case.grid.nx, case.grid.ny, case.grid.nz
@@ -518,6 +603,14 @@ fn exec_lbm_3d(
         let batch = remaining.min(250);
         last_tel = pool.install(|| engine.step(batch));
         remaining -= batch;
+        history.push(HistoryRow {
+            step: last_tel.step,
+            residual: last_tel.residual,
+            max_speed: last_tel.max_speed,
+            mass: engine.total_mass(),
+            cd: last_tel.cd,
+            cl: last_tel.cl,
+        });
         logger.log_quiet(format!(
             "progress step={} max_speed={:.5}",
             last_tel.step, last_tel.max_speed
@@ -732,6 +825,10 @@ fn exec_lbm_3d(
         atomic_write(&target_dir.join("surface_cp.vtk"), surf_vtk.as_bytes())?;
         outputs.push("surface_cp.json".to_string());
         outputs.push("surface_cp.vtk".to_string());
+        if let Some(last) = history.last_mut() {
+            last.cd = last_tel.cd;
+            last.cl = last_tel.cl;
+        }
     }
     let cancelled = budget.cancel.load(Ordering::Relaxed)
         && last_tel.step < u64::from(steps)
@@ -748,6 +845,8 @@ fn exec_lbm_3d(
         outputs,
         flux_history,
         force_history,
+        history,
+        conventions,
     })
 }
 
@@ -763,7 +862,27 @@ fn exec_thermal_2d(
     let cfg = ThermalConfig2D::from_case(case)
         .map_err(|e| CliError::invalid_with("invalid_thermal_config", e, Some("case"), None))?;
     let start = Instant::now();
+    let mut conventions = crate::checks::base_conventions(case, "thermal");
+    conventions.model = format!(
+        "Thermal 2D DDF (tau={:.3}, tau_t={:.3}, Pr={:.2})",
+        cfg.tau, cfg.tau_t, cfg.prandtl
+    );
+    conventions.tau = Some(cfg.tau);
+    conventions.dx_m = Some(cfg.dx_m);
+    conventions.time_step = Some(cfg.dt_s);
+    conventions.u_ref_lattice = cfg.u_inflow as f64;
+    conventions.notes.push("theta = (T - T_ambient) / delta_t_ref".to_string());
     let mut outputs = Vec::new();
+    let initial_mass = {
+        let c = cfg.clone();
+        if prefer_gpu {
+            GpuThermalSolver2D::try_new_with_budget(c, budget.clone())
+                .map(|s| s.total_mass())
+                .unwrap_or(0.0)
+        } else {
+            CpuThermalSolver2D::new_with_cancel(c, budget.cancel.clone()).total_mass()
+        }
+    };
     let (snap, backend, cancelled, diverged, completed): (
         ThermalSnapshot2D,
         String,
@@ -842,6 +961,24 @@ fn exec_thermal_2d(
         .map_err(|e| CliError::Other(format!("failed to serialize meta.json: {e}")))?;
     atomic_write(&target_dir.join("meta.json"), meta_text.as_bytes())?;
     outputs.push("meta.json".to_string());
+    let history = vec![
+        HistoryRow {
+            step: 0,
+            residual: 0.0,
+            max_speed: 0.0,
+            mass: initial_mass,
+            cd: 0.0,
+            cl: 0.0,
+        },
+        HistoryRow {
+            step: completed,
+            residual: snap.residual,
+            max_speed: snap.max_speed,
+            mass: initial_mass,
+            cd: 0.0,
+            cl: 0.0,
+        },
+    ];
     Ok(ExecOutcome {
         backend,
         steps_completed: completed,
@@ -854,6 +991,8 @@ fn exec_thermal_2d(
         outputs,
         flux_history: Vec::new(),
         force_history: Vec::new(),
+        history,
+        conventions,
     })
 }
 
@@ -935,6 +1074,12 @@ fn spawn_detached(args: &RunArgs, run_id: &str, target_dir: &Path) -> Result<i32
     }
     if args.wait_lock {
         cmd.arg("--wait");
+    }
+    if let Some(approve) = &args.approve {
+        cmd.args(["--approve", approve]);
+    }
+    if args.allow_outside_envelope {
+        cmd.arg("--allow-outside-envelope");
     }
     if let Some(secs) = args.timeout_secs {
         cmd.args(["--timeout-secs", &secs.to_string()]);
@@ -1022,6 +1167,56 @@ pub fn run(args: &RunArgs) -> Result<i32, CliError> {
     let budget_summary = budget.summary(system.physical_cpus, system.available_ram_bytes);
     let est = estimate_for_input(&input, kind, &budget);
     memory_check(&est, &budget, &system)?;
+    let allow_outside = input.allow_outside_envelope || args.allow_outside_envelope;
+    let mut envelope = resolve_envelope(&input.analysis, &case);
+    envelope.override_used = allow_outside && envelope.status == "outside_validated_envelope";
+    if envelope.status == "outside_validated_envelope" && !allow_outside {
+        return Err(CliError::resource(
+            "outside_validated_envelope",
+            envelope.reason.clone(),
+            Some(format!(
+                "the declared envelope is {}; set allow_outside_envelope true in the job or pass --allow-outside-envelope, then re-run plan and approve the new hash",
+                envelope.limits
+            )),
+        ));
+    }
+    let plan_spec = build_plan_spec(
+        &case,
+        &input.analysis,
+        steps,
+        avg_from,
+        timeout_secs,
+        args.out_dir.as_deref(),
+        &budget,
+        allow_outside,
+    );
+    let expected_hash = plan_hash(&plan_spec)?;
+    match args.approve.as_deref() {
+        None => {
+            return Err(CliError::resource(
+                "approval_required",
+                "run requires explicit engineer approval tied to the exact resolved plan",
+                Some(format!(
+                    "run `vortex plan {} --json`, review the plan, then pass --approve <plan_hash>",
+                    args.input.display()
+                )),
+            ));
+        }
+        Some(given) if given != expected_hash => {
+            return Err(CliError::resource(
+                "approval_mismatch",
+                format!("approval '{given}' does not match the resolved plan hash {expected_hash}"),
+                Some("the case, steps, budget, backend, analysis, output path or envelope override changed; run `vortex plan` again and approve the new hash".to_string()),
+            ));
+        }
+        Some(_) => {}
+    }
+    let approval = Some(ApprovalRecord {
+        plan_hash: expected_hash.clone(),
+        case_hash: case_hash(&case),
+        approved_at_unix: now_unix(),
+        approval_method: "--approve".to_string(),
+    });
     let prefer_gpu = prefers_gpu_for(kind, &case, budget.backend);
 
     let run_id = match &args.run_id {
@@ -1243,6 +1438,97 @@ pub fn run(args: &RunArgs) -> Result<i32, CliError> {
             &mut outputs,
         )?;
     }
+    let history_text = history_to_jsonl(&outcome.history)?;
+    atomic_write(&target_dir.join("history.jsonl"), history_text.as_bytes())?;
+    outputs.push("history.jsonl".to_string());
+    let plots = write_history_plots(&outcome.history, &target_dir);
+    for plot in &plots {
+        if plot.status == "ok" {
+            outputs.push(plot.path.clone());
+        }
+    }
+    let policy = crate::checks::resolve_policy(&case, input.checks.as_ref(), &input.analysis);
+    let peak_rss = current_rss_bytes();
+    let (verification, mut diagnostics) = evaluate_verification(&VerificationInputs {
+        analysis: &input.analysis,
+        case: &case,
+        steps_requested: steps,
+        steps_completed: outcome.steps_completed,
+        diverged: outcome.diverged,
+        cancelled,
+        max_speed: outcome.max_speed,
+        residual: outcome.residual,
+        history: &outcome.history,
+        policy,
+        backend_used: &outcome.backend,
+        backend_requested: budget.backend.label(),
+    });
+    if envelope.override_used {
+        diagnostics.push(Diagnostic {
+            code: "outside_envelope_override".to_string(),
+            severity: "warning".to_string(),
+            message: format!("run executed outside the declared validated envelope with recorded override: {}", envelope.reason),
+            evidence: Vec::new(),
+            suggested_actions: vec![crate::contract::SuggestedAction {
+                action: "treat the result as outside the validated envelope".to_string(),
+                rationale: "allow_outside_envelope was set".to_string(),
+                command: None,
+            }],
+        });
+    }
+    if outcome.backend.to_ascii_lowercase().contains("declined") {
+        diagnostics.push(Diagnostic {
+            code: "backend_declined".to_string(),
+            severity: "warning".to_string(),
+            message: format!("GPU backend was requested but declined; ran on {}", outcome.backend),
+            evidence: Vec::new(),
+            suggested_actions: vec![crate::contract::SuggestedAction {
+                action: "use --backend cpu explicitly or adjust the case (LES or channel flow on 2D is CPU only)".to_string(),
+                rationale: "WGSL kernel declines LES and channel-flow outlet cases".to_string(),
+                command: None,
+            }],
+        });
+    }
+    let mut conventions = outcome.conventions.clone();
+    conventions.notes.push(format!("verification criterion: {}", verification.criterion));
+    if let Some(win) = verification.averaging_window {
+        conventions.notes.push(format!("force averaging window: steps {} to {}", win[0], win[1]));
+    }
+    let deliverables = evaluate_deliverables(
+        &input.deliverables,
+        input.objective.as_deref(),
+        &outputs,
+        &verification,
+        &plots,
+        &outcome.history,
+    );
+    let job_hash = crate::checks::sha256_hex(resolved_text.as_bytes());
+    let provenance = Provenance {
+        cli_version: env!("CARGO_PKG_VERSION").to_string(),
+        schema_version: "1".to_string(),
+        source_revision: crate::checks::source_revision(),
+        case_hash: case_hash(&case),
+        job_hash,
+        analysis: input.analysis.clone(),
+        backend_requested: budget.backend.label().to_string(),
+        backend_used: outcome.backend.clone(),
+        approval: approval.clone(),
+        started_unix,
+        finished_unix: now_unix(),
+        elapsed_ms,
+        peak_rss_bytes: peak_rss,
+        duty_cycle: budget.duty(),
+        unthrottled: budget.unthrottled,
+        budget: budget_summary.clone(),
+        history_file: "history.jsonl".to_string(),
+        determinism: "pacing inserts idle time only; snapshots are byte-identical across duty cycles".to_string(),
+        envelope: envelope.clone(),
+    };
+    let execution_outcome = match status {
+        "ok" => "completed",
+        other => other,
+    }
+    .to_string();
     let summary = RunSummary {
         job_id: run_id.clone(),
         case_id: case.id.clone(),
@@ -1269,13 +1555,23 @@ pub fn run(args: &RunArgs) -> Result<i32, CliError> {
     };
     let doc = ResultDocument {
         summary,
-        peak_rss_bytes: current_rss_bytes(),
+        peak_rss_bytes: peak_rss,
         warnings: warnings.clone(),
         outputs,
         log_file: Some("logs/solver.log".to_string()),
         timed_out: timed_out_flag,
         job_file: Some(job_file.display().to_string()),
         started_unix,
+        execution_outcome,
+        verification,
+        history_file: Some("history.jsonl".to_string()),
+        conventions: Some(conventions),
+        deliverables,
+        diagnostics,
+        provenance: Some(provenance),
+        plots,
+        objective: input.objective.clone(),
+        envelope: envelope.clone(),
     };
     let result_text = serde_json::to_string_pretty(&doc)
         .map_err(|e| CliError::Other(format!("failed to serialize result.json: {e}")))?;
@@ -1297,7 +1593,35 @@ pub fn run(args: &RunArgs) -> Result<i32, CliError> {
     ));
 
     if args.json {
-        println!("{}", compact_json(&doc)?);
+        let sat = doc.deliverables.iter().filter(|d| d.status == "satisfied").count();
+        let not_sat = doc.deliverables.iter().filter(|d| d.status == "not_satisfied").count();
+        let blocked = doc.deliverables.iter().filter(|d| d.status == "blocked").count();
+        let stdout_summary = serde_json::json!({
+            "job_id": doc.summary.job_id,
+            "case_id": doc.summary.case_id,
+            "status": doc.summary.status,
+            "execution_outcome": doc.execution_outcome,
+            "exit_code": doc.summary.exit_code,
+            "backend": doc.summary.backend,
+            "steps_requested": doc.summary.steps_requested,
+            "steps_completed": doc.summary.steps_completed,
+            "elapsed_ms": doc.summary.elapsed_ms,
+            "steps_per_sec": doc.summary.steps_per_sec,
+            "max_speed": doc.summary.max_speed,
+            "residual": doc.summary.residual,
+            "cd": doc.summary.cd,
+            "cl": doc.summary.cl,
+            "verification_verdict": doc.verification.verdict,
+            "steady_or_oscillatory": doc.verification.steady_or_oscillatory,
+            "diagnostics_count": doc.diagnostics.len(),
+            "deliverables": {"satisfied": sat, "not_satisfied": not_sat, "blocked": blocked},
+            "approved": doc.provenance.as_ref().and_then(|p| p.approval.as_ref()).is_some(),
+            "output_dir": doc.summary.output_dir,
+            "result_file": "result.json",
+            "history_file": "history.jsonl",
+            "timed_out": doc.timed_out,
+        });
+        println!("{}", compact_json(&stdout_summary)?);
     } else {
         match status {
             "ok" => println!(

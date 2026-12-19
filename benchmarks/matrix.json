@@ -1,0 +1,26 @@
+{
+  "schema_version": "1",
+  "benchmarks": [
+    {
+      "case_id": "case-cylinder-re100",
+      "metric": "cd",
+      "reference": 1.52,
+      "tolerance": 0.10,
+      "note": "Mei/Filippova-Hanel bounce-back reference for Re=100"
+    },
+    {
+      "case_id": "3d_sphere_re100",
+      "metric": "cd",
+      "reference": 1.09,
+      "tolerance": 0.35,
+      "note": "3D sphere drag at Re=100, analytic/experimental band"
+    },
+    {
+      "case_id": "3d_sphere_stl_re100",
+      "metric": "cd",
+      "reference": 1.09,
+      "tolerance": 0.35,
+      "note": "3D STL sphere drag at Re=100"
+    }
+  ]
+}

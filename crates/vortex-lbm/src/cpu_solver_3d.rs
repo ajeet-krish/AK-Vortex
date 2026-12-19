@@ -33,6 +33,7 @@ impl CpuLbmSolver3D {
 
     /// Build a CPU solver sharing the caller's cancellation flag.
     pub fn new_with_cancel(config: LbmConfig3D, cancel_flag: Arc<AtomicBool>) -> Self {
+        crate::budget::ensure_safe_global_thread_pool();
         let n_cells = (config.nx as usize) * (config.ny as usize) * (config.nz as usize);
         let mut f = vec![0.0f32; n_cells * NUM_DIRS_3D];
         let mut u = vec![0.0f32; n_cells];

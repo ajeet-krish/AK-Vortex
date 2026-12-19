@@ -47,12 +47,13 @@ fn capabilities_is_compact_and_lists_exit_codes() {
     assert_bounded(&out.stdout, "capabilities");
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["schema_version"], "1");
-    let codes: Vec<i64> = v["exit_codes"]
-        .as_array()
+    let mut codes: Vec<i64> = v["exit_codes"]
+        .as_object()
         .unwrap()
-        .iter()
-        .map(|e| e["code"].as_i64().unwrap())
+        .keys()
+        .map(|k| k.parse::<i64>().unwrap())
         .collect();
+    codes.sort();
     assert_eq!(codes, vec![0, 1, 2, 3, 4, 5]);
 }
 
@@ -160,84 +161,142 @@ fn plan_returns_verdicts_and_bounds_output() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn run_writes_artifacts_and_refuses_overwrite_without_force() {
-    let dir = temp_dir("run");
-    let out_dir = dir.join("run_out");
-    let case = case_path("2d_cavity_re100.json");
+fn plan_hash_for(case: &Path, out_dir: &Path, extra: &[&str]) -> String {
     let out = vortex()
-        .args(["run"])
-        .arg(&case)
+        .args(["plan"])
+        .arg(case)
         .args(["--steps", "40", "--cpu", "--json", "--out"])
-        .arg(&out_dir)
+        .arg(out_dir)
+        .args(extra)
         .output()
         .unwrap();
     assert_eq!(
         out.status.code(),
         Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
+        "plan failed: {}",
+        String::from_utf8_lossy(&out.stdout)
     );
-    assert_bounded(&out.stdout, "run --json");
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["status"], "ok");
-    assert_eq!(v["exit_code"], 0);
-    assert_eq!(v["steps_completed"], 40);
-    for name in [
-        "job.json",
-        "result.json",
-        "manifest.json",
-        "logs/solver.log",
-        "snapshot.json",
-        "field.vtk",
-    ] {
-        assert!(out_dir.join(name).exists(), "missing {name}");
-    }
-    // Logs never go to stdout; JSON mode stdout is one object.
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        text.trim().lines().count(),
-        1,
-        "stdout must be one JSON line"
-    );
+    v["plan_hash"].as_str().unwrap().to_string()
+}
 
-    // Second run into the same directory refuses with exit 2 and names the field.
-    let again = vortex()
+#[test]
+fn run_writes_artifacts_and_refuses_overwrite_without_force() {
+    let dir = temp_dir("run");
+    let out_dir = dir.join("run_out");
+    let case = case_path("2d_cavity_re100.json");
+    let hash = plan_hash_for(&case, &out_dir, &[]);
+
+    let no_approval = vortex()
         .args(["run"])
         .arg(&case)
         .args(["--steps", "40", "--cpu", "--json", "--out"])
         .arg(&out_dir)
         .output()
         .unwrap();
+    assert_eq!(no_approval.status.code(), Some(4));
+    let v: serde_json::Value = serde_json::from_slice(&no_approval.stdout).unwrap();
+    assert_eq!(v["error"]["code"], "approval_required");
+    assert!(!out_dir.exists(), "refused run must not create output");
+
+    let mismatch = vortex()
+        .args(["run"])
+        .arg(&case)
+        .args(["--steps", "40", "--cpu", "--json", "--out"])
+        .arg(&out_dir)
+        .args(["--approve", "deadbeef"])
+        .output()
+        .unwrap();
+    assert_eq!(mismatch.status.code(), Some(4));
+    let v: serde_json::Value = serde_json::from_slice(&mismatch.stdout).unwrap();
+    assert_eq!(v["error"]["code"], "approval_mismatch");
+
+    let out = vortex()
+        .args(["run"])
+        .arg(&case)
+        .args(["--steps", "40", "--cpu", "--json", "--out"])
+        .arg(&out_dir)
+        .args(["--approve", &hash])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_bounded(&out.stdout, "run --json");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["status"], "ok");
+    assert_eq!(v["execution_outcome"], "completed");
+    assert_eq!(v["exit_code"], 0);
+    assert_eq!(v["steps_completed"], 40);
+    assert!(v["verification_verdict"].is_string());
+    let result_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.join("result.json")).unwrap()).unwrap();
+    assert!(result_json["conventions"].is_object());
+    assert!(result_json["verification"]["verdict"].is_string());
+    assert!(result_json["provenance"]["approval"]["plan_hash"] == hash);
+    for name in [
+        "job.json", "result.json", "manifest.json", "history.jsonl", "logs/solver.log",
+        "snapshot.json", "field.vtk",
+    ] {
+        assert!(out_dir.join(name).exists(), "missing {name}");
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(text.trim().lines().count(), 1, "stdout must be one JSON line");
+
+    let again = vortex()
+        .args(["run"])
+        .arg(&case)
+        .args(["--steps", "40", "--cpu", "--json", "--out"])
+        .arg(&out_dir)
+        .args(["--approve", &hash])
+        .output()
+        .unwrap();
     assert_eq!(again.status.code(), Some(2));
-    assert_bounded(&again.stdout, "run conflict");
     let v: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
     assert_eq!(v["error"]["code"], "output_exists");
     assert_eq!(v["error"]["field"], "out");
 
-    // result reads the bounded summary from the run directory.
-    let res = vortex()
-        .args(["result"])
-        .arg(&out_dir)
-        .arg("--json")
-        .output()
-        .unwrap();
+    let res = vortex().args(["result"]).arg(&out_dir).arg("--json").output().unwrap();
     assert!(res.status.success());
     assert_bounded(&res.stdout, "result");
     let v: serde_json::Value = serde_json::from_slice(&res.stdout).unwrap();
-    assert_eq!(v["status"], "ok");
     assert_eq!(v["steps"], 40);
+    assert!(v["verification_verdict"].is_string());
 
-    // --force allows overwrite.
+    for verb in ["status", "verify"] {
+        let st = vortex().args([verb]).arg(&out_dir).arg("--json").output().unwrap();
+        assert!(st.status.success());
+        assert_bounded(&st.stdout, verb);
+        let v: serde_json::Value = serde_json::from_slice(&st.stdout).unwrap();
+        assert_eq!(v["phase"], "completed");
+        assert!(v["verification_verdict"].is_string());
+        assert_eq!(v["eta"], "unknown");
+    }
+
     let forced = vortex()
         .args(["run"])
         .arg(&case)
         .args(["--steps", "40", "--cpu", "--json", "--force", "--out"])
         .arg(&out_dir)
+        .args(["--approve", &hash])
         .output()
         .unwrap();
     assert_eq!(forced.status.code(), Some(0));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn diagnostics_registry_covers_emitted_codes() {
+    let root = workspace_root();
+    let out = Command::new("python3")
+        .args(["scripts/check_diagnostics_registry.py"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "diagnostics registry check failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]

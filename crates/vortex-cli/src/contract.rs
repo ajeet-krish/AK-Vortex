@@ -176,6 +176,191 @@ pub struct ErrorBody {
     pub exit_code: i32,
 }
 
+/// One sample of the mandatory time-series history (`history.jsonl`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryRow {
+    pub step: u64,
+    pub residual: f32,
+    pub max_speed: f32,
+    pub mass: f64,
+    pub cd: f32,
+    pub cl: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Evidence {
+    pub field: String,
+    pub value: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuggestedAction {
+    pub action: String,
+    pub rationale: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Diagnostic {
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    #[serde(default)]
+    pub evidence: Vec<Evidence>,
+    #[serde(default)]
+    pub suggested_actions: Vec<SuggestedAction>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub code: String,
+    pub name: String,
+    pub value: f64,
+    pub threshold: f64,
+    pub passed: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckPolicy {
+    pub residual_tol: f32,
+    pub mass_drift_tol: f32,
+    pub force_drift_tol: f32,
+    pub force_window_fraction: f32,
+    pub oscillatory_amplitude_ratio: f32,
+    pub min_force_samples: usize,
+    pub overrides: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerificationReport {
+    pub verdict: String,
+    pub checks: Vec<CheckResult>,
+    pub steady_or_oscillatory: String,
+    pub averaging_window: Option<[u64; 2]>,
+    pub criterion: String,
+    pub policy: CheckPolicy,
+}
+
+impl Default for VerificationReport {
+    fn default() -> Self {
+        Self {
+            verdict: "indeterminate".to_string(),
+            checks: Vec::new(),
+            steady_or_oscillatory: "not_applicable".to_string(),
+            averaging_window: None,
+            criterion: String::new(),
+            policy: CheckPolicy {
+                residual_tol: 1e-3,
+                mass_drift_tol: 0.02,
+                force_drift_tol: 0.02,
+                force_window_fraction: 0.2,
+                oscillatory_amplitude_ratio: 0.05,
+                min_force_samples: 4,
+                overrides: Vec::new(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeliverableStatus {
+    pub name: String,
+    pub status: String,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Conventions {
+    pub dimension: String,
+    pub units: String,
+    pub grid: [u32; 3],
+    pub domain: [f64; 3],
+    pub reynolds: f64,
+    pub u_ref_lattice: f64,
+    pub char_length_lattice: Option<f64>,
+    pub ref_area_lattice: Option<f64>,
+    pub rho_ref: f64,
+    pub cd_definition: String,
+    pub cl_definition: String,
+    pub force_sign: String,
+    pub model: String,
+    pub tau: Option<f32>,
+    pub les: bool,
+    pub les_cs: Option<f32>,
+    pub dx_m: Option<f64>,
+    pub time_step: Option<f64>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ApprovalRecord {
+    pub plan_hash: String,
+    pub case_hash: String,
+    pub approved_at_unix: u64,
+    pub approval_method: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvelopeReport {
+    pub analysis: String,
+    pub status: String,
+    pub limits: String,
+    pub reason: String,
+    pub override_allowed: bool,
+    pub override_used: bool,
+}
+
+impl Default for EnvelopeReport {
+    fn default() -> Self {
+        Self {
+            analysis: String::new(),
+            status: "indeterminate".to_string(),
+            limits: String::new(),
+            reason: String::new(),
+            override_allowed: false,
+            override_used: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Provenance {
+    pub cli_version: String,
+    pub schema_version: String,
+    pub source_revision: Option<String>,
+    pub case_hash: String,
+    pub job_hash: String,
+    pub analysis: String,
+    pub backend_requested: String,
+    pub backend_used: String,
+    pub approval: Option<ApprovalRecord>,
+    pub started_unix: u64,
+    pub finished_unix: u64,
+    pub elapsed_ms: u64,
+    pub peak_rss_bytes: Option<u64>,
+    pub duty_cycle: f32,
+    pub unthrottled: bool,
+    pub budget: BudgetSummary,
+    pub history_file: String,
+    pub determinism: String,
+    pub envelope: EnvelopeReport,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlotArtifact {
+    pub name: String,
+    pub path: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Full result written to `<run>/result.json` and printed with `run --json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResultDocument {
@@ -195,6 +380,26 @@ pub struct ResultDocument {
     pub job_file: Option<String>,
     #[serde(default)]
     pub started_unix: u64,
+    #[serde(default)]
+    pub execution_outcome: String,
+    #[serde(default)]
+    pub verification: VerificationReport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_file: Option<String>,
+    #[serde(default)]
+    pub conventions: Option<Conventions>,
+    #[serde(default)]
+    pub deliverables: Vec<DeliverableStatus>,
+    #[serde(default)]
+    pub diagnostics: Vec<Diagnostic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
+    #[serde(default)]
+    pub plots: Vec<PlotArtifact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub envelope: EnvelopeReport,
 }
 
 /// Bounded view used by `vortex result --summary`.
@@ -214,6 +419,10 @@ pub struct ResultSummaryView {
     pub peak_rss_bytes: Option<u64>,
     pub output_dir: String,
     pub warnings: usize,
+    #[serde(default)]
+    pub verification_verdict: String,
+    #[serde(default)]
+    pub execution_outcome: String,
 }
 
 impl ResultDocument {
@@ -233,6 +442,8 @@ impl ResultDocument {
             peak_rss_bytes: self.peak_rss_bytes,
             output_dir: self.summary.output_dir.clone(),
             warnings: self.warnings.len(),
+            verification_verdict: self.verification.verdict.clone(),
+            execution_outcome: self.execution_outcome.clone(),
         }
     }
 }

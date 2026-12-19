@@ -140,6 +140,24 @@ pub struct ThermalParams {
     pub cap_solid_radius_m: Option<f64>,
 }
 
+/// Optional per-case overrides for verification tolerance defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CheckOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual_tol: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_drift_tol: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force_drift_tol: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force_window_fraction: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oscillatory_amplitude_ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_force_samples: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaseDocument {
     pub id: String,
@@ -182,6 +200,18 @@ pub struct CaseDocument {
     /// Optional passive-scalar temperature and Boussinesq buoyancy physics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thermal: Option<ThermalParams>,
+    /// Optional plain-language objective for the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
+    /// Optional deliverables requested for the run (default set when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deliverables: Vec<String>,
+    /// Optional verification tolerance overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<CheckOverrides>,
+    /// Opt in to running outside the declared validated envelope; recorded in the result.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_outside_envelope: bool,
 }
 
 impl CaseDocument {
@@ -254,6 +284,10 @@ impl CaseDocument {
             disable_les: false,
             quarter_symmetry: false,
             thermal: None,
+            objective: None,
+            deliverables: Vec::new(),
+            checks: None,
+            allow_outside_envelope: false,
         }
     }
 
@@ -306,6 +340,10 @@ impl CaseDocument {
             disable_les: false,
             quarter_symmetry: false,
             thermal: None,
+            objective: None,
+            deliverables: Vec::new(),
+            checks: None,
+            allow_outside_envelope: false,
         }
     }
 
@@ -379,6 +417,10 @@ impl CaseDocument {
             disable_les: false,
             quarter_symmetry: false,
             thermal: None,
+            objective: None,
+            deliverables: Vec::new(),
+            checks: None,
+            allow_outside_envelope: false,
         }
     }
 
@@ -450,6 +492,10 @@ impl CaseDocument {
             disable_les: false,
             quarter_symmetry: false,
             thermal: None,
+            objective: None,
+            deliverables: Vec::new(),
+            checks: None,
+            allow_outside_envelope: false,
         }
     }
 
@@ -532,6 +578,10 @@ impl CaseDocument {
             disable_les: false,
             quarter_symmetry: false,
             thermal: None,
+            objective: None,
+            deliverables: Vec::new(),
+            checks: None,
+            allow_outside_envelope: false,
         }
     }
 
@@ -584,6 +634,10 @@ impl CaseDocument {
             disable_les: false,
             quarter_symmetry: false,
             thermal: None,
+            objective: None,
+            deliverables: Vec::new(),
+            checks: None,
+            allow_outside_envelope: false,
         }
     }
 
@@ -644,6 +698,10 @@ impl CaseDocument {
             disable_les: false,
             quarter_symmetry: false,
             thermal: None,
+            objective: None,
+            deliverables: Vec::new(),
+            checks: None,
+            allow_outside_envelope: false,
         }
     }
 }

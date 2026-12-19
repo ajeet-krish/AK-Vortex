@@ -482,6 +482,10 @@ impl CompressibleSolver3D {
             });
     }
 
+    pub fn total_mass(&self) -> f64 {
+        self.u.iter().map(|c| c.rho as f64).sum()
+    }
+
     pub fn snapshot_3d(&self) -> FieldSnapshot3D {
         let n = self.u.len();
         let gamma = self.config.gamma;

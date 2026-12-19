@@ -19,13 +19,16 @@ cargo test --workspace
 # Run the fast 2D verification smoke suite
 cargo run -p vortex-cli -- validate
 
-# Initialize a starter case and run the solver
+# Initialize a starter case, review the plan, approve the plan hash, then run
 cargo run -p vortex-cli -- init-case cavity cases/2d_cavity_re100.json
-cargo run -p vortex-cli -- run cases/2d_cavity_re100.json --steps 500 --out output/cavity_re100
+cargo run -p vortex-cli -- plan cases/2d_cavity_re100.json --steps 500 --out output/cavity_re100 --json
+cargo run -p vortex-cli -- run cases/2d_cavity_re100.json --steps 500 --out output/cavity_re100 --approve <plan_hash> --json
 ```
 
 Outputs written to `--out` (or `runs/<run_id>/` when omitted):
-- `result.json`: Status, exit code, backend, steps, timings, residual, forces, peak RSS, budget, warnings, output list
+- `result.json`: Status, execution outcome, verification verdict and checks, conventions, deliverables, diagnostics, provenance/approval, steps, timings, residual, forces, peak RSS, budget, warnings, output list
+- `history.jsonl`: Step, residual, max speed, mass, cd, cl time series
+- `plots/`: Default residual and force history SVG plots
 - `job.json`: Resolved job (case, steps, budget, timeout)
 - `manifest.json`: Live ownership record (PID, status)
 - `logs/solver.log`: Progress and solver messages (never on stdout)
@@ -46,17 +49,27 @@ JSON on stdout (control commands stay under 2 KB), artifacts on disk in
 vortex capabilities --json
 vortex validate examples/job_3d_sphere_re100.json --json
 vortex plan examples/job_3d_sphere_re100.json --json
-vortex run examples/job_3d_sphere_re100.json --json
+vortex run examples/job_3d_sphere_re100.json --approve <plan_hash> --json
+vortex status <run_id> --json
+vortex verify <run_id> --json
+vortex benchmark <run_id> --json
 vortex result <run_id> --json
 vortex batch examples/batch_demo.json --json
 vortex clean --keep 10 --json
 ```
 
+Every run requires explicit approval of the exact resolved plan (`--approve
+<plan_hash>` from `vortex plan`). Each run records a verification verdict
+(`converged`, `not_converged`, `indeterminate`, `failed_checks`) with every
+check value and threshold, history.jsonl, a conventions record, deliverable
+status, diagnostics and provenance.
+
 Runs are polite by default: GPU duty cycle 0.60 with 30 ms batches, CPU pool
-of physical cores minus one, memory cap at 60 percent of available RAM, and
-one GPU job at a time per user (advisory lock; `--wait` queues instead of
-failing). `--unthrottled` requests full speed. Pacing never changes results:
-snapshots are byte-identical across duty cycles. See
+capped to a quarter of the cores (1 to 4 threads, leaving the machine quiet
+and cool), memory cap at 60 percent of available RAM, and one GPU job at a
+time per user (advisory lock; `--wait` queues instead of failing).
+`--unthrottled` requests full speed. Pacing never changes results: snapshots
+are byte-identical across duty cycles. See
 [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md),
 [docs/HARDWARE_BUDGET.md](docs/HARDWARE_BUDGET.md), `schema/`,
 `vortex.toml.example`, and [skills/ak-vortex/SKILL.md](skills/ak-vortex/SKILL.md).

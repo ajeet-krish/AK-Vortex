@@ -10,8 +10,11 @@ preflight that refuses work before it allocates memory.
 vortex capabilities --json     # learn commands, exit codes, limits (one small call)
 vortex inspect job.json --json # counts, ranges, names only
 vortex validate job.json --json
-vortex plan job.json --json    # verdict: fits | over_budget | unsupported, plus hint
-vortex run job.json --json     # writes runs/<run_id>/, prints result.json object
+vortex plan job.json --json    # verdict, hint, plan_hash, envelope, benchmark
+vortex run job.json --approve <plan_hash> --json   # approved run; full record in result.json
+vortex status <run_id> --json  # phase, progress, verdict, diagnostics, artifacts
+vortex verify <run_id> --json  # same surface, verification focused
+vortex benchmark <run_id> --json
 vortex result <run_id> --json  # bounded summary without rerunning
 ```
 
@@ -73,10 +76,24 @@ vortex plan cases/3d_gt_wing_v4_high_load_gurney_yaw5_refined.json --json  # exi
 vortex plan job.json --json --backend cpu --max-mem 1G
 ```
 
-`plan` never allocates solver buffers or requests a GPU device. Verdicts:
-`fits` (exit 0), `over_budget` (exit 4, includes `suggested_grid` and
-`largest_nx_same_shape`), `unsupported` (exit 2, e.g. `analysis` is not
-`lbm` or `thermal`).
+`plan` never allocates solver buffers or requests a GPU device. It returns
+`plan_hash`, `envelope` (`supported`, `outside_validated_envelope`) and an
+optional `benchmark` reference. Verdicts: `fits` (exit 0), `over_budget`
+(exit 4, includes `suggested_grid` and `largest_nx_same_shape`),
+`outside_validated_envelope` (exit 4 unless `--allow-outside-envelope` or
+`allow_outside_envelope: true`), `unsupported` (exit 2, including
+`fsi_export`, which is contract-boundary only in this release).
+
+## Approval before every run
+
+`run` requires `--approve <plan_hash>`. The hash covers the resolved case,
+analysis, steps, avg_from, timeout, output path (when `--out` is passed),
+budget/backend and envelope override. Missing approval returns exit 4
+`approval_required`; any change returns exit 4 `approval_mismatch`. Approval
+does not grant delete, overwrite, unthrottled or export rights silently: those
+remain explicit flags (`--force`, `clean --yes`, `--unthrottled` are part of the
+approved plan). `batch.json` carries an `approvals` list of per-job plan hashes;
+unapproved jobs are skipped and named in the summary.
 
 ## Run
 
@@ -94,14 +111,23 @@ Every run directory contains:
 ```text
 runs/<run_id>/
   job.json        resolved job (inline case, steps, budget, timeout)
-  result.json     status, exit_code, backend, steps, timings, residual, cd/cl,
-                  peak_rss_bytes, budget, warnings, outputs, log_file
+  result.json     status, execution_outcome, backend, verification {verdict,
+                  checks, criterion, policy}, conventions, deliverables,
+                  diagnostics, provenance (hashes, approval, revision),
+                  envelope, steps, timings, residual, cd/cl, peak_rss_bytes,
+                  budget, warnings, outputs, log_file
+  history.jsonl   step, residual, max_speed, mass, cd, cl per 250-step chunk
   manifest.json   job_id, pid, status, started/updated, budget (live ownership)
   logs/solver.log progress and solver messages
+  plots/          residual_history.svg, force_history.svg (non-blocking)
   snapshot_*      field artifacts for the case
 ```
 
-The same directory is the final stdout object when `--json` is passed.
+With `--json`, stdout is a compact bounded summary (under 2 KB) and the full
+record is in result.json. Verification verdicts are `converged`,
+`not_converged`, `indeterminate` or `failed_checks`; step-capped and
+oscillatory cases are never silently converged. Default tolerances per case
+class and `checks` overrides are recorded in `verification.policy`.
 `run` refuses a directory owned by a live job (exit 4 `output_busy`) and
 refuses a directory that already contains a finished run unless `--force`
 (exit 2 `output_exists`). Run ids are `<case_token>-<unix_secs>-<pid>`, so two
@@ -124,7 +150,8 @@ never reruns anything.
 {
   "schema_version": "1",
   "jobs": ["job_a.json", "job_b.json", "job_c.json", "job_d.json"],
-  "budget": {"backend": "auto", "gpu_duty": 0.6, "max_memory_fraction": 0.6}
+  "budget": {"backend": "auto", "gpu_duty": 0.6, "max_memory_fraction": 0.6},
+  "approvals": ["<plan_hash_job_a>", "<plan_hash_job_b>"]
 }
 ```
 
@@ -141,9 +168,10 @@ first failing job's exit code (0 if all pass).
 
 ## Budget and politeness
 
-Defaults: GPU duty 0.60, 30 ms batches, CPU threads = physical cores minus one,
+Defaults: GPU duty 0.60, 30 ms batches, CPU threads = a quarter of the cores
+clamped to 1 to 4 (2 on a 10-core M5, leaving the machine quiet and cool),
 memory cap = 60 percent of available RAM, backend auto (CPU for 2D LBM, GPU for
-3D LBM). See `docs/HARDWARE_BUDGET.md`.
+3D LBM). `--threads 1` is the quietest CPU mode. See `docs/HARDWARE_BUDGET.md`.
 
 | Flag | Effect |
 | :--- | :--- |
@@ -158,6 +186,32 @@ memory cap = 60 percent of available RAM, backend auto (CPU for 2D LBM, GPU for
 Configuration also comes from `./vortex.toml` and `VORTEX_GPU_DUTY`,
 `VORTEX_BATCH_MS`, `VORTEX_THREADS`, `VORTEX_MAX_MEM`, `VORTEX_BACKEND`.
 Precedence: defaults, vortex.toml, env, job budget, CLI flags.
+
+## Status and verify (from disk)
+
+`vortex status <run_id|path> --json` and `vortex verify` return one bounded
+object: `phase`, `steps_completed`, `steps_requested`, `latest_residual`,
+`warnings_count`, `verification_verdict`, compact `diagnostics`,
+`suggested_actions`, `artifacts`, `eta` (best effort or `"unknown"`), approval
+and `plan_hash`. It works for live detached runs (phase `running`), stale
+manifests (phase `stale` with a diagnostic), and finished runs, and needs only
+a run id, never the launching session. Resume or continue-from-snapshot is
+unsupported and stated in capabilities and diagnostics.
+
+## Diagnostics and plots
+
+Every emitted code is registered in `schema/diagnostics-v1.json` (severity,
+message template, evidence fields, suggested action, exit code) and checked by
+`scripts/check_diagnostics_registry.py`. Default plots are generated from
+`schema/plot-catalog-v1.json`; failure is a non-blocking artifact error.
+Benchmark comparison uses `benchmarks/matrix.json`.
+
+## MCP (optional, P2)
+
+No MCP server is required. A future thin wrapper would expose the same
+commands as tools: `plan` -> `vortex plan <input> --json`, `run` ->
+`vortex run <input> --approve <hash> --json`, `status` -> `vortex status
+<run_id> --json`, `result` -> `vortex result <run_id> --json`.
 
 ## Clean old runs
 

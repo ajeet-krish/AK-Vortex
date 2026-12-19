@@ -10,7 +10,7 @@ lock, and the before/after measurements on the reference Apple M5 MacBook Pro
 | :--- | :--- | :--- | :--- |
 | GPU duty cycle | 0.60 (60 percent busy) | `VORTEX_GPU_DUTY` | `gpu_duty` |
 | Batch target | 30 ms | `VORTEX_BATCH_MS` | `batch_target_ms` |
-| CPU threads | physical cores minus one (9 of 10) | `VORTEX_THREADS` | `max_threads` |
+| CPU threads | a quarter of the cores clamped 1 to 4 (2 of 10) | `VORTEX_THREADS` | `max_threads` |
 | Memory cap | 60 percent of available RAM | `VORTEX_MAX_MEM` (`60%` or bytes) | `max_memory_fraction`, `max_memory_bytes` |
 | Backend | auto (CPU for 2D LBM, GPU for 3D LBM) | `VORTEX_BACKEND` | `backend` |
 
@@ -19,6 +19,15 @@ environment variables, then job.json `budget` overrides, then CLI flags
 (`--backend`, `--gpu-duty`, `--threads`, `--unthrottled`, `--max-mem`).
 `--unthrottled` sets duty to 1.0 and requests the high-performance adapter;
 the default polite mode requests the low-power adapter.
+
+## CPU safety
+
+The CPU solvers default to a quarter of the logical cores, clamped to 1 to 4
+threads (2 on a 10-core M5), and cap the process-wide rayon pool the same way
+unless `VORTEX_THREADS` or `RAYON_NUM_THREADS` is set. `--threads 1` is the
+quietest option. Earlier defaults used all or all-minus-one cores, which drove
+5 to 9 cores at 100 percent, causing coil whine and heat on thin laptops.
+Slower wall time is accepted in exchange for a quiet, cool machine.
 
 ## How pacing works
 

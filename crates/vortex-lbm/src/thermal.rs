@@ -171,6 +171,7 @@ impl CpuThermalSolver2D {
     }
 
     pub fn new_with_cancel(config: ThermalConfig2D, cancel: Arc<AtomicBool>) -> Self {
+        crate::budget::ensure_safe_global_thread_pool();
         let n = config.ncells();
         let mut f = vec![0.0f32; n * 9];
         let g = vec![0.0f32; n * 5];
@@ -215,6 +216,15 @@ impl CpuThermalSolver2D {
 
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn total_mass(&self) -> f64 {
+        self.rho
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| self.config.solid_mask[*idx] == 0)
+            .map(|(_, &r)| r as f64)
+            .sum()
     }
 
     pub fn step(&mut self, n_steps: u32) -> ThermalSnapshot2D {
@@ -853,6 +863,15 @@ impl GpuThermalSolver2D {
 
     pub fn set_progress(&mut self, callback: ProgressCallback) {
         self.progress = Some(callback);
+    }
+
+    pub fn total_mass(&self) -> f64 {
+        self.last_macro
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| self.config.solid_mask[*idx] == 0)
+            .map(|(_, m)| m[2] as f64)
+            .sum()
     }
 
     pub fn step(&mut self, n_steps: u32) -> ThermalSnapshot2D {

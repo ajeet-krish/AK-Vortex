@@ -4,25 +4,41 @@
   "title": "AK-Vortex job.json (schema_version 1)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "id", "case"],
+  "required": [
+    "schema_version",
+    "id",
+    "case"
+  ],
   "properties": {
-    "schema_version": { "const": "1" },
+    "schema_version": {
+      "const": "1"
+    },
     "id": {
       "type": "string",
       "minLength": 1,
       "description": "Logical job name. The run id recorded in result.json is <case_token>-<unix_secs>-<pid>."
     },
-    "name": { "type": "string" },
+    "name": {
+      "type": "string"
+    },
     "case": {
       "description": "Path to a CaseDocument JSON (relative to this file), or the CaseDocument inline.",
       "oneOf": [
-        { "type": "string", "minLength": 1 },
-        { "type": "object" }
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object"
+        }
       ]
     },
     "analysis": {
       "type": "string",
-      "enum": ["lbm", "thermal"],
+      "enum": [
+        "lbm",
+        "thermal"
+      ],
       "default": "lbm"
     },
     "steps": {
@@ -31,19 +47,96 @@
       "maximum": 1000000,
       "default": 1000
     },
-    "timeout_secs": { "type": "integer", "minimum": 1 },
-    "avg_from": { "type": "integer", "minimum": 0 },
+    "timeout_secs": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "avg_from": {
+      "type": "integer",
+      "minimum": 0
+    },
     "budget": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "backend": { "type": "string", "enum": ["auto", "cpu", "gpu", "low-power"] },
-        "gpu_duty": { "type": "number", "minimum": 0.05, "maximum": 1.0 },
-        "batch_target_ms": { "type": "integer", "minimum": 1, "maximum": 1000 },
-        "max_threads": { "type": "integer", "minimum": 1 },
-        "max_memory_fraction": { "type": "number", "minimum": 0.05, "maximum": 1.0 },
-        "max_memory_bytes": { "type": "integer", "minimum": 1 },
-        "unthrottled": { "type": "boolean" }
+        "backend": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "cpu",
+            "gpu",
+            "low-power"
+          ]
+        },
+        "gpu_duty": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 1.0
+        },
+        "batch_target_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "max_threads": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_memory_fraction": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 1.0
+        },
+        "max_memory_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "unthrottled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "objective": {
+      "type": "string"
+    },
+    "deliverables": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "allow_outside_envelope": {
+      "type": "boolean",
+      "default": false
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "residual_tol": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "mass_drift_tol": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "force_drift_tol": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "force_window_fraction": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "oscillatory_amplitude_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "min_force_samples": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     }
   }

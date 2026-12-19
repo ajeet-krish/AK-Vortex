@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytemuck::{Pod, Zeroable};
-use vortex_ir::{FieldSnapshot, SolverTelemetry};
+use vortex_ir::{FieldSnapshot, InletProfile, SolverTelemetry};
 use wgpu::util::DeviceExt;
 
 use crate::budget::{PacingState, ProgressCallback, RunBudget};
@@ -21,6 +21,10 @@ struct GpuParams {
     s_bulk: f32,
     s_normal: f32,
     _pad: f32,
+    inlet_parabolic: u32,
+    inlet_y_start: u32,
+    no_slip_walls: u32,
+    inlet_h: f32,
 }
 
 pub struct GpuLbmSolver {
@@ -44,11 +48,11 @@ pub struct GpuLbmSolver {
 }
 
 fn gpu_parity_verified() -> bool {
-    // tests::gpu_cpu_parity_for_laminar_cavity currently measures an RMS speed
-    // difference of 0.024 against the CPU solver at 48x48 Re=100, caused by
-    // boundary-condition ordering differences in the WGSL shader. The GPU
-    // backend stays disabled until that test is un-ignored and passes.
-    false
+    // The WGSL kernel applies boundary conditions after collision in the same
+    // order as cpu_solver.rs (cavity walls/lid; channel inlet, pressure outlet
+    // and top/bottom rows), and tests::gpu_cpu_parity_for_laminar_cavity plus
+    // gpu_cpu_parity_for_channel_flow guard the parity.
+    true
 }
 
 impl GpuLbmSolver {
@@ -61,10 +65,10 @@ impl GpuLbmSolver {
     }
 
     pub fn try_new_with_budget(config: LbmConfig, budget: RunBudget) -> Option<Self> {
-        // The WGSL kernel does not implement Smagorinsky LES or the CPU's
-        // zero-gradient east outflow. Decline those cases so LbmEngine
-        // falls back to the validated CPU solver instead of silently
-        // producing different physics.
+        // The WGSL kernel does not implement Smagorinsky LES, and its channel
+        // outlet does not yet match the CPU non-equilibrium extrapolation plus
+        // mass correction. Decline those cases so LbmEngine falls back to the
+        // validated CPU solver instead of silently producing different physics.
         if !gpu_parity_verified()
             || config.use_les
             || config.mode == crate::config::CaseMode::ChannelFlow
@@ -114,6 +118,16 @@ impl GpuLbmSolver {
         }
 
         let mrt = MrtParams::from_tau(config.tau);
+        let parabolic = matches!(config.inlet_profile, InletProfile::Parabolic);
+        let nx_usize = config.nx as usize;
+        let ny_usize = config.ny as usize;
+        let mut y_start = 1usize;
+        if parabolic {
+            while y_start + 1 < ny_usize && config.solid_mask[y_start * nx_usize] != 0 {
+                y_start += 1;
+            }
+        }
+        let inlet_h = ny_usize.saturating_sub(1 + y_start) as f32;
         let params = GpuParams {
             nx: config.nx,
             ny: config.ny,
@@ -127,6 +141,10 @@ impl GpuLbmSolver {
             s_bulk: mrt.s_bulk,
             s_normal: mrt.s_normal,
             _pad: 0.0,
+            inlet_parabolic: if parabolic { 1 } else { 0 },
+            inlet_y_start: y_start as u32,
+            no_slip_walls: if config.no_slip_walls { 1 } else { 0 },
+            inlet_h,
         };
 
         let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -437,6 +455,15 @@ impl GpuLbmSolver {
             diverged,
             backend: self.backend_name.clone(),
         }
+    }
+
+    pub fn total_mass(&self) -> f64 {
+        self.last_macro
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| self.config.solid_mask[*idx] == 0)
+            .map(|(_, m)| m[2] as f64)
+            .sum()
     }
 
     pub fn snapshot(&self) -> FieldSnapshot {

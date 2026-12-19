@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use vortex_ir::{CaseDocument, Dimension, GeometryKind, SolverBackend};
+use vortex_ir::{CaseDocument, CheckOverrides, Dimension, GeometryKind, SolverBackend};
 use vortex_lbm::RunBackend;
 use vortex_lbm::RunBudget;
 
@@ -81,6 +81,14 @@ pub struct JobDocument {
     pub avg_from: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<JobBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deliverables: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<CheckOverrides>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_outside_envelope: bool,
 }
 
 /// Loaded input, resolved into a case plus effective run metadata.
@@ -95,6 +103,10 @@ pub struct Input {
     pub timeout_secs: Option<u64>,
     pub avg_from: Option<u32>,
     pub job_budget: Option<JobBudget>,
+    pub objective: Option<String>,
+    pub deliverables: Vec<String>,
+    pub checks: Option<CheckOverrides>,
+    pub allow_outside_envelope: bool,
 }
 
 fn extract_field(message: &str) -> Option<String> {
@@ -208,6 +220,15 @@ pub fn load_input(path: &Path) -> Result<Input, CliError> {
             .clone()
             .unwrap_or_else(|| "lbm".to_string())
             .to_ascii_lowercase();
+        let objective = job.objective.clone().or_else(|| case.objective.clone());
+        let deliverables = if job.deliverables.is_empty() {
+            case.deliverables.clone()
+        } else {
+            job.deliverables.clone()
+        };
+        let checks = job.checks.clone().or_else(|| case.checks.clone());
+        let allow_outside_envelope =
+            job.allow_outside_envelope || case.allow_outside_envelope;
         Ok(Input {
             input_path: path.to_path_buf(),
             kind: "job".to_string(),
@@ -218,9 +239,17 @@ pub fn load_input(path: &Path) -> Result<Input, CliError> {
             timeout_secs: job.timeout_secs,
             avg_from: job.avg_from,
             job_budget: job.budget.clone(),
+            objective,
+            deliverables,
+            checks,
+            allow_outside_envelope,
         })
     } else {
         let case: CaseDocument = parse_json(&raw, &format!("case {}", path.display()))?;
+        let objective = case.objective.clone();
+        let deliverables = case.deliverables.clone();
+        let checks = case.checks.clone();
+        let allow_outside_envelope = case.allow_outside_envelope;
         Ok(Input {
             input_path: path.to_path_buf(),
             kind: "case".to_string(),
@@ -231,6 +260,10 @@ pub fn load_input(path: &Path) -> Result<Input, CliError> {
             timeout_secs: None,
             avg_from: None,
             job_budget: None,
+            objective,
+            deliverables,
+            checks,
+            allow_outside_envelope,
         })
     }
 }
@@ -348,12 +381,20 @@ pub fn validate_input(input: &Input) -> ValidationReport {
             Some("set a non-empty id"),
         ));
     }
-    if input.analysis != "lbm" && input.analysis != "thermal" {
+    if input.analysis != "lbm" && input.analysis != "thermal" && input.analysis != "fsi_export" {
         errors.push(issue(
             "unsupported_analysis",
             format!("unsupported analysis '{}'", input.analysis),
             Some("analysis"),
-            Some("use \"lbm\" or \"thermal\""),
+            Some("use \"lbm\", \"thermal\" or \"fsi_export\""),
+        ));
+    }
+    if input.analysis == "fsi_export" {
+        errors.push(issue(
+            "fsi_export_unavailable",
+            "FSI export is declared at the contract boundary but not executable in vortex-cli v3.0.0-alpha.1",
+            Some("analysis"),
+            Some("required inputs: surface mesh plus SI node fields u,v,w,p,cp; outputs: surface load mapping, force/moment balance; use scripts/map_fsi_to_crucible.py"),
         ));
     }
     if input.analysis == "thermal" && case.dimension == Dimension::D3 {
@@ -581,6 +622,10 @@ pub fn resolved_job(
         timeout_secs,
         avg_from: if avg_from > 0 { Some(avg_from) } else { None },
         budget: Some(JobBudget::from_run_budget(budget)),
+        objective: input.objective.clone(),
+        deliverables: input.deliverables.clone(),
+        checks: input.checks.clone(),
+        allow_outside_envelope: input.allow_outside_envelope,
     }
 }
 
@@ -592,6 +637,9 @@ pub struct BatchManifest {
     pub jobs: Vec<BatchJob>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<JobBudget>,
+    /// Plan hashes approved by the engineer for the exact jobs in this batch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

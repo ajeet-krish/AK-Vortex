@@ -11,5 +11,12 @@
     "gpu_duty": 0.6,
     "max_threads": 4,
     "unthrottled": false
-  }
+  },
+  "objective": "Time-averaged Cd and Cl for the 3D sphere at Re=100",
+  "deliverables": [
+    "time_averaged_cd",
+    "time_averaged_cl",
+    "history",
+    "default_plots"
+  ]
 }

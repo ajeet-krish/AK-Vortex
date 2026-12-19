@@ -1,3 +1,4 @@
+mod checks;
 mod contract;
 mod job;
 mod resources;
@@ -12,7 +13,7 @@ use std::process;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use vortex_compressible::{CompressibleBc, CompressibleConfig3D, CompressibleSolver3D};
 use vortex_ir::grid::{fit_grid_to_budget, format_bytes, max_nx_with_shape};
 use vortex_ir::{
@@ -25,8 +26,8 @@ use vortex_lbm::{
 };
 
 use contract::{
-    compact_json, is_safe_run_id, new_run_id, CliError, Manifest, ResultDocument, EXIT_ERROR,
-    EXIT_INVALID_INPUT, EXIT_OK, EXIT_RESOURCE,
+    compact_json, is_safe_run_id, new_run_id, CliError, EnvelopeReport, Manifest, ResultDocument,
+    EXIT_ERROR, EXIT_INVALID_INPUT, EXIT_OK, EXIT_RESOURCE,
 };
 use job::{inspect_input, load_batch, load_input, validate_input, Input, JobBudget};
 use resources::{probe_system, process_alive, SystemResources};
@@ -70,6 +71,8 @@ struct RunArgs {
     run_id: Option<String>,
     budget: BudgetFlags,
     analysis_override: Option<String>,
+    approve: Option<String>,
+    allow_outside_envelope: bool,
 }
 
 impl RunArgs {
@@ -87,6 +90,8 @@ impl RunArgs {
             run_id: None,
             budget: BudgetFlags::default(),
             analysis_override: None,
+            approve: None,
+            allow_outside_envelope: false,
         }
     }
 }
@@ -95,8 +100,12 @@ impl RunArgs {
 struct PlanArgs {
     input: PathBuf,
     steps: Option<u32>,
+    avg_from: Option<u32>,
+    timeout_secs: Option<u64>,
+    out_dir: Option<PathBuf>,
     json: bool,
     budget: BudgetFlags,
+    allow_outside_envelope: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -123,6 +132,8 @@ enum Command {
         steps: u32,
         prefer_gpu: bool,
         out_dir: Option<PathBuf>,
+        approve: Option<String>,
+        allow_outside_envelope: bool,
     },
     Cht {
         config_path: PathBuf,
@@ -142,6 +153,15 @@ enum Command {
         json: bool,
     },
     Plan(PlanArgs),
+    Status {
+        target: String,
+        json: bool,
+        verify: bool,
+    },
+    Benchmark {
+        target: String,
+        json: bool,
+    },
     Result {
         target: String,
         json: bool,
@@ -171,6 +191,8 @@ impl Command {
             | Command::Capabilities { json }
             | Command::Inspect { json, .. }
             | Command::Result { json, .. }
+            | Command::Status { json, .. }
+            | Command::Benchmark { json, .. }
             | Command::Batch { json, .. }
             | Command::Clean { json, .. } => *json,
             Command::Run(args) => args.json,
@@ -449,7 +471,11 @@ where
                 .ok_or_else(|| "missing <job-or-case.json> for plan".to_string())?;
             let mut json = false;
             let mut steps: Option<u32> = None;
+            let mut avg_from: Option<u32> = None;
+            let mut timeout_secs: Option<u64> = None;
+            let mut out_dir: Option<PathBuf> = None;
             let mut budget = BudgetFlags::default();
+            let mut allow_outside_envelope = false;
             while let Some(flag) = iter.next() {
                 match flag.as_str() {
                     "--json" => json = true,
@@ -459,6 +485,34 @@ where
                             .ok_or_else(|| "--steps requires a positive integer".to_string())?;
                         steps = Some(parse_steps(val)?);
                     }
+                    "--avg-from" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--avg-from requires a non-negative integer".to_string())?;
+                        let n = val
+                            .parse::<u32>()
+                            .map_err(|_| format!("invalid --avg-from value: {val}"))?;
+                        avg_from = Some(n);
+                    }
+                    "--timeout-secs" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--timeout-secs requires a positive integer".to_string())?;
+                        let secs = val
+                            .parse::<u64>()
+                            .map_err(|_| format!("invalid --timeout-secs value: {val}"))?;
+                        if secs == 0 {
+                            return Err("--timeout-secs must be greater than 0".to_string());
+                        }
+                        timeout_secs = Some(secs);
+                    }
+                    "--out" => {
+                        let dir = iter
+                            .next()
+                            .ok_or_else(|| "--out requires a directory path".to_string())?;
+                        out_dir = Some(PathBuf::from(dir));
+                    }
+                    "--allow-outside-envelope" => allow_outside_envelope = true,
                     other => {
                         if !parse_budget_flag(other, &mut iter, &mut budget)? {
                             return Err(format!("unknown flag for plan: {other}"));
@@ -469,9 +523,37 @@ where
             Ok(Command::Plan(PlanArgs {
                 input: PathBuf::from(input),
                 steps,
+                avg_from,
+                timeout_secs,
+                out_dir,
                 json,
                 budget,
+                allow_outside_envelope,
             }))
+        }
+        "status" | "verify" | "benchmark" => {
+            let target = iter
+                .next()
+                .ok_or_else(|| format!("missing <run_id|path> for {sub}"))?;
+            let mut json = false;
+            while let Some(flag) = iter.next() {
+                match flag.as_str() {
+                    "--json" => json = true,
+                    other => return Err(format!("unknown flag for {sub}: {other}")),
+                }
+            }
+            if sub == "benchmark" {
+                Ok(Command::Benchmark {
+                    target,
+                    json,
+                })
+            } else {
+                Ok(Command::Status {
+                    target,
+                    json,
+                    verify: sub == "verify",
+                })
+            }
         }
         "result" => {
             let target = iter
@@ -649,6 +731,13 @@ where
                     "--force" => args.force = true,
                     "--detach" => args.detach = true,
                     "--wait" => args.wait_lock = true,
+                    "--approve" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--approve requires a plan hash".to_string())?;
+                        args.approve = Some(val);
+                    }
+                    "--allow-outside-envelope" => args.allow_outside_envelope = true,
                     "--timeout-secs" => {
                         let val = iter.next().ok_or_else(|| {
                             "--timeout-secs requires a positive integer".to_string()
@@ -686,6 +775,8 @@ where
             let mut steps: u32 = 1000;
             let mut prefer_gpu = true;
             let mut out_dir: Option<PathBuf> = None;
+            let mut approve: Option<String> = None;
+            let mut allow_outside_envelope = false;
             while let Some(flag) = iter.next() {
                 match flag.as_str() {
                     "--steps" => {
@@ -696,6 +787,13 @@ where
                     }
                     "--cpu" => prefer_gpu = false,
                     "--gpu" => prefer_gpu = true,
+                    "--approve" => {
+                        let val = iter
+                            .next()
+                            .ok_or_else(|| "--approve requires a plan hash".to_string())?;
+                        approve = Some(val);
+                    }
+                    "--allow-outside-envelope" => allow_outside_envelope = true,
                     "--out" => {
                         let dir = iter
                             .next()
@@ -710,6 +808,8 @@ where
                 steps,
                 prefer_gpu,
                 out_dir,
+                approve,
+                allow_outside_envelope,
             })
         }
         "steady" => {
@@ -980,10 +1080,35 @@ struct PlanEstimate {
     estimated_human: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BenchmarkEntry {
+    case_id: String,
+    metric: String,
+    reference: f64,
+    tolerance: f64,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BenchmarkFile {
+    schema_version: String,
+    benchmarks: Vec<BenchmarkEntry>,
+}
+
+const BENCHMARKS_JSON: &str = include_str!("../../../benchmarks/matrix.json");
+
+fn load_benchmarks() -> Vec<BenchmarkEntry> {
+    serde_json::from_str::<BenchmarkFile>(BENCHMARKS_JSON)
+        .map(|f| if f.schema_version == "1" { f.benchmarks } else { Vec::new() })
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Serialize)]
 struct PlanReport {
     verdict: String,
     hint: String,
+    plan_hash: String,
     case_id: String,
     analysis: String,
     backend_policy: String,
@@ -997,23 +1122,47 @@ struct PlanReport {
     available_ram_bytes: u64,
     largest_nx_same_shape: Option<u32>,
     suggested_grid: Option<[u32; 3]>,
+    envelope: EnvelopeReport,
+    benchmark: Option<BenchmarkEntry>,
 }
 
 fn plan_report(
     input: &Input,
     steps: u32,
+    avg_from: u32,
+    timeout_secs: Option<u64>,
+    out_dir: Option<&Path>,
     budget: &RunBudget,
     system: &SystemResources,
+    allow_outside_envelope: bool,
 ) -> (PlanReport, i32) {
     let kind = runner::solver_kind(input);
     let est = runner::estimate_for_input(input, kind, budget);
     let budget_summary = budget.summary(system.physical_cpus, system.available_ram_bytes);
     let validation = validate_input(input);
+    let allow = allow_outside_envelope || input.allow_outside_envelope;
+    let mut envelope = checks::resolve_envelope(&input.analysis, &input.case);
+    envelope.override_used = allow && envelope.status == "outside_validated_envelope";
+    let spec = checks::build_plan_spec(
+        &input.case,
+        &input.analysis,
+        steps,
+        avg_from,
+        timeout_secs,
+        out_dir,
+        budget,
+        allow,
+    );
+    let hash = checks::plan_hash(&spec).unwrap_or_default();
+    let benchmark = load_benchmarks()
+        .into_iter()
+        .find(|b| b.case_id == input.case.id);
     let grid = [est.nx, est.ny, est.nz];
     let dimension = if est.dimension == 2 { "2d" } else { "3d" }.to_string();
     let base = PlanReport {
         verdict: "fits".to_string(),
         hint: String::new(),
+        plan_hash: hash,
         case_id: input.case.id.clone(),
         analysis: input.analysis.clone(),
         backend_policy: budget.backend.label().to_string(),
@@ -1032,6 +1181,8 @@ fn plan_report(
         available_ram_bytes: system.available_ram_bytes,
         largest_nx_same_shape: None,
         suggested_grid: None,
+        envelope: envelope.clone(),
+        benchmark,
     };
     if !validation.valid {
         let first = &validation.errors[0];
@@ -1049,10 +1200,26 @@ fn plan_report(
             EXIT_INVALID_INPUT,
         );
     }
+    if envelope.status == "outside_validated_envelope" && !allow {
+        return (
+            PlanReport {
+                verdict: "outside_validated_envelope".to_string(),
+                hint: format!(
+                    "{}; to proceed, set allow_outside_envelope true in the job or pass --allow-outside-envelope, then re-run plan",
+                    envelope.reason
+                ),
+                ..base
+            },
+            EXIT_RESOURCE,
+        );
+    }
     match runner::memory_check(&est, budget, system) {
         Ok(_) => (
             PlanReport {
-                hint: "fits the budget; safe to run".to_string(),
+                hint: format!(
+                    "fits the budget; approve this exact plan with --approve {}",
+                    base.plan_hash
+                ),
                 ..base
             },
             EXIT_OK,
@@ -1093,12 +1260,24 @@ fn cmd_plan(args: &PlanArgs) -> Result<i32, CliError> {
             None,
         ));
     }
-    let (report, code) = plan_report(&input, steps, &budget, &system);
+    let avg_from = args.avg_from.or(input.avg_from).unwrap_or(0);
+    let timeout_secs = args.timeout_secs.or(input.timeout_secs);
+    let (report, code) = plan_report(
+        &input,
+        steps,
+        avg_from,
+        timeout_secs,
+        args.out_dir.as_deref(),
+        &budget,
+        &system,
+        args.allow_outside_envelope,
+    );
     if args.json {
         println!("{}", compact_json(&report)?);
     } else {
         println!("verdict: {}", report.verdict);
         println!("hint: {}", report.hint);
+        println!("plan_hash: {}", report.plan_hash);
         println!(
             "case: {} ({}), solver {}, grid {}x{}x{}, cells {}",
             report.case_id,
@@ -1121,6 +1300,16 @@ fn cmd_plan(args: &PlanArgs) -> Result<i32, CliError> {
             report.budget.gpu_duty,
             report.budget.effective_threads,
             report.backend_policy
+        );
+        println!(
+            "envelope: {} ({}); benchmark: {}",
+            report.envelope.status,
+            report.envelope.reason,
+            report
+                .benchmark
+                .as_ref()
+                .map(|b| format!("{} ref {:.3} +/- {:.0}%", b.metric, b.reference, b.tolerance * 100.0))
+                .unwrap_or_else(|| "none".to_string())
         );
     }
     Ok(code)
@@ -1199,32 +1388,34 @@ fn cmd_capabilities() -> Result<i32, CliError> {
     let payload = serde_json::json!({
         "schema_version": "1",
         "cli_version": env!("CARGO_PKG_VERSION"),
-        "job_schema": "schema/job-v1.schema.json",
-        "result_schema": "schema/result-v1.schema.json",
+        "schemas": {
+            "job": "schema/job-v1.schema.json",
+            "result": "schema/result-v1.schema.json",
+            "diagnostics": "schema/diagnostics-v1.json",
+            "benchmarks": "benchmarks/matrix.json",
+            "plots": "schema/plot-catalog-v1.json"
+        },
         "commands": [
-            {"name": "capabilities", "flags": ["--json"], "stdout": "this object"},
-            {"name": "inspect", "args": ["<job-or-case.json>"], "flags": ["--json"], "stdout": "counts and names, never arrays"},
-            {"name": "validate", "args": ["<job-or-case.json>"], "flags": ["--json"], "stdout": "{valid, errors, warnings}"},
-            {"name": "plan", "args": ["<job-or-case.json>"], "flags": ["--json", "--steps N", "--backend", "--gpu-duty", "--batch-target-ms", "--threads", "--unthrottled", "--max-mem"], "stdout": "{verdict, hint, estimate, budget}"},
-            {"name": "run", "args": ["<job-or-case.json>"], "flags": ["--json", "--steps N", "--out DIR", "--force", "--detach", "--wait", "--timeout-secs N", "--backend", "--gpu-duty", "--batch-target-ms", "--threads", "--unthrottled", "--max-mem", "--avg-from N"], "stdout": "result.json object with --json", "artifacts": "runs/<run_id>/{job.json,result.json,manifest.json,logs/solver.log}"},
-            {"name": "result", "args": ["<run_id|path>"], "flags": ["--json", "--summary", "--detail full"], "stdout": "bounded result summary"},
-            {"name": "batch", "args": ["<batch.json>"], "flags": ["--json", "--out-root DIR", "--wait", "--force"], "stdout": "final summary; JSONL events in runs/<batch_id>-events.jsonl"},
-            {"name": "clean", "flags": ["--keep N", "--dir DIR", "--yes", "--json"], "stdout": "dry run unless --yes"},
-            {"name": "info", "flags": ["--json"], "stdout": "host RAM, CPU and GPU adapter"},
-            {"name": "init-case", "args": ["<preset>", "<out.json>"], "stdout": "writes preset case"},
-            {"name": "validate", "args": [], "stdout": "benchmark smoke suite (legacy)"}
+            "capabilities --json", "info --json", "inspect <input> --json",
+            "validate <input> --json", "plan <input> --json",
+            "run <input> --approve <plan_hash> --json", "status <run_id> --json",
+            "verify <run_id> --json", "result <run_id> --json", "benchmark <run_id> --json",
+            "batch <batch.json> --json", "clean --keep N --yes --json", "init-case <preset> <out.json>"
         ],
-        "analyses": ["lbm", "thermal"],
+        "control_stdout_max_bytes": contract::CONTROL_STDOUT_MAX_BYTES,
+        "exit_codes": {"0": "ok", "1": "error", "2": "invalid_input", "3": "diverged", "4": "refused", "5": "cancelled"},
+        "analyses": ["lbm", "thermal", "compressible", "fsi_export"],
         "backends": ["auto", "cpu", "gpu", "low-power"],
-        "exit_codes": [
-            {"code": 0, "name": "ok"},
-            {"code": 1, "name": "error"},
-            {"code": 2, "name": "invalid_input"},
-            {"code": 3, "name": "diverged"},
-            {"code": 4, "name": "resource_refused"},
-            {"code": 5, "name": "cancelled"}
-        ],
-        "limits": {"control_stdout_max_bytes": contract::CONTROL_STDOUT_MAX_BYTES, "steps_max": 1000000}
+        "envelope": {
+            "lbm": "incompressible Mach <= 0.3",
+            "thermal": "Mach <= 0.3",
+            "compressible": "Mach 0.5 to 5.0",
+            "fsi_export": "contract boundary only, not executable in this release"
+        },
+        "approval": {"required": true, "plan_hash_field": "plan_hash", "flag": "--approve", "outside_override_flag": "--allow-outside-envelope"},
+        "artifacts": "runs/<run_id>/{job.json,result.json,manifest.json,history.jsonl,logs/solver.log,plots/}",
+        "budget_defaults": {"gpu_duty": 0.6, "batch_target_ms": 30, "cpu_threads": "quarter of cores clamped 1..4", "max_memory_fraction": 0.6},
+        "runtime_limits": {"resume_supported": false, "eta": "best effort or unknown", "steps_max": 1000000}
     });
     println!("{}", compact_json(&payload)?);
     Ok(EXIT_OK)
@@ -1388,6 +1579,18 @@ fn append_job_budget_args(cmd: &mut process::Command, budget: &JobBudget) {
     }
 }
 
+fn budget_flags_from_job_budget(b: &JobBudget) -> BudgetFlags {
+    BudgetFlags {
+        backend: b.backend.as_deref().and_then(RunBackend::parse),
+        gpu_duty: b.gpu_duty,
+        batch_target_ms: b.batch_target_ms,
+        threads: b.max_threads,
+        unthrottled: b.unthrottled.unwrap_or(false),
+        max_mem_bytes: b.max_memory_bytes,
+        max_mem_fraction: b.max_memory_fraction,
+    }
+}
+
 fn cmd_batch(
     manifest_path: &Path,
     json: bool,
@@ -1429,12 +1632,10 @@ fn cmd_batch(
     let mut results: Vec<serde_json::Value> = Vec::new();
     let mut ok_count = 0usize;
     let mut failed_count = 0usize;
+    let mut skipped_count = 0usize;
     let mut first_failure_code = 0i32;
+    let approvals: std::collections::HashSet<String> = manifest.approvals.iter().cloned().collect();
     for (index, job_path) in job_paths.iter().enumerate() {
-        emit_event(
-            &serde_json::json!({"type": "job_started", "batch_id": batch_id, "index": index, "job": job_path.display().to_string()}),
-        )?;
-        let mut cmd = process::Command::new(&exe);
         let stem = job_path
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -1442,9 +1643,58 @@ fn cmd_batch(
         let batch_suffix = batch_id.trim_start_matches("batch-");
         let job_run_id = format!("{}-{}-{}", safe_case_token(&stem), batch_suffix, index);
         let job_out = out_root.join(&job_run_id);
+        let input = load_input(job_path)?;
+        let batch_flags = manifest
+            .budget
+            .as_ref()
+            .map(budget_flags_from_job_budget)
+            .unwrap_or_default();
+        let budget = runner::resolve_budget(&input, &batch_flags)?;
+        let steps = input.steps.unwrap_or(1000);
+        let avg_from = input.avg_from.unwrap_or(0);
+        let allow_outside = input.allow_outside_envelope;
+        let spec = checks::build_plan_spec(
+            &input.case,
+            &input.analysis,
+            steps,
+            avg_from,
+            input.timeout_secs,
+            Some(&job_out),
+            &budget,
+            allow_outside,
+        );
+        let hash = checks::plan_hash(&spec)?;
+        if !approvals.contains(&hash) {
+            skipped_count += 1;
+            if first_failure_code == 0 {
+                first_failure_code = EXIT_RESOURCE;
+            }
+            let event = serde_json::json!({
+                "type": "job_skipped",
+                "batch_id": batch_id,
+                "index": index,
+                "job": job_path.display().to_string(),
+                "reason": "approval_required",
+                "plan_hash": hash,
+                "hint": "review vortex plan for this job and add its plan_hash to batch.approvals",
+            });
+            emit_event(&event)?;
+            results.push(event);
+            continue;
+        }
+        emit_event(&serde_json::json!({
+            "type": "job_started",
+            "batch_id": batch_id,
+            "index": index,
+            "job": job_path.display().to_string(),
+            "approved": true,
+            "plan_hash": hash,
+        }))?;
+        let mut cmd = process::Command::new(&exe);
         cmd.arg("run").arg(job_path).arg("--json");
         cmd.args(["--out", &job_out.to_string_lossy()]);
         cmd.args(["--run-id", &job_run_id]);
+        cmd.args(["--approve", &hash]);
         if wait_lock {
             cmd.arg("--wait");
         }
@@ -1459,18 +1709,32 @@ fn cmd_batch(
             .map_err(|e| CliError::Other(format!("failed to run job {index}: {e}")))?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let exit_code = output.status.code().unwrap_or(EXIT_ERROR);
-        let parsed = serde_json::from_str::<ResultDocument>(stdout.trim());
-        let (job_id, status, error_code) = match &parsed {
-            Ok(doc) => (doc.summary.job_id.clone(), doc.summary.status.clone(), None),
-            Err(_) => {
+        let result_path = job_out.join("result.json");
+        let parsed = if result_path.exists() {
+            read_result_file(&result_path).ok()
+        } else {
+            None
+        };
+        let (job_id, status, error_code, verification_verdict) = match &parsed {
+            Some(doc) => (
+                doc.summary.job_id.clone(),
+                doc.execution_outcome.clone(),
+                None,
+                doc.verification.verdict.clone(),
+            ),
+            None => {
                 let err_payload =
                     serde_json::from_str::<contract::ErrorPayload>(stdout.trim()).ok();
                 let code = err_payload
                     .as_ref()
                     .map(|p| p.error.code.clone())
                     .unwrap_or_else(|| "error".to_string());
-                let job_id = format!("job-{index}");
-                (job_id, "error".to_string(), Some(code))
+                (
+                    job_run_id.clone(),
+                    "error".to_string(),
+                    Some(code),
+                    "indeterminate".to_string(),
+                )
             }
         };
         if exit_code == 0 {
@@ -1487,13 +1751,15 @@ fn cmd_batch(
             "index": index,
             "job_id": job_id,
             "status": status,
+            "verification_verdict": verification_verdict,
             "exit_code": exit_code,
             "error": error_code,
+            "approved": true,
         });
         emit_event(&event)?;
         results.push(event);
     }
-    let exit_code = if failed_count == 0 {
+    let exit_code = if failed_count == 0 && skipped_count == 0 {
         EXIT_OK
     } else {
         first_failure_code
@@ -1504,6 +1770,8 @@ fn cmd_batch(
         "jobs": results.len(),
         "ok": ok_count,
         "failed": failed_count,
+        "skipped": skipped_count,
+        "skipped_indices": results.iter().filter(|r| r["type"] == "job_skipped").filter_map(|r| r["index"].as_u64()).collect::<Vec<_>>(),
         "exit_code": exit_code,
         "events_file": events_path.display().to_string(),
     });
@@ -1977,6 +2245,281 @@ fn cmd_sod_tube(out_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn list_run_artifacts(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in ["result.json", "job.json", "manifest.json", "history.jsonl", "logs/solver.log"] {
+        if dir.join(name).exists() {
+            out.push(name.to_string());
+        }
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if matches!(name.as_str(), "result.json" | "job.json" | "manifest.json" | "history.jsonl" | "logs") {
+                continue;
+            }
+            if entry.path().is_file() && out.len() < 24 {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+fn find_run_dir(target: &str) -> Result<PathBuf, CliError> {
+    let p = Path::new(target);
+    if p.is_dir() && (p.join("result.json").exists() || p.join("manifest.json").exists()) {
+        return Ok(p.to_path_buf());
+    }
+    if p.is_file() && p.file_name().and_then(|n| n.to_str()) == Some("result.json") {
+        if let Some(parent) = p.parent() {
+            return Ok(parent.to_path_buf());
+        }
+    }
+    for root in ["runs", "output"] {
+        let candidate = Path::new(root).join(target);
+        if candidate.is_dir()
+            && (candidate.join("result.json").exists() || candidate.join("manifest.json").exists())
+        {
+            return Ok(candidate);
+        }
+    }
+    let mut checked = 0usize;
+    for root in ["runs", "output"] {
+        let Ok(read_dir) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in read_dir.flatten() {
+            checked += 1;
+            if checked > 500 {
+                break;
+            }
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            for name in ["manifest.json", "result.json"] {
+                let path = dir.join(name);
+                if let Ok(text) = fs::read_to_string(&path) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                        if v.get("job_id").and_then(|x| x.as_str()) == Some(target) {
+                            return Ok(dir);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Err(CliError::invalid_with(
+        "result_not_found",
+        format!("no run found for '{target}'"),
+        Some("target"),
+        Some("pass a run id, a run directory, or a path to result.json".to_string()),
+    ))
+}
+
+fn latest_progress_step(log_path: &Path) -> Option<u64> {
+    let text = fs::read_to_string(log_path).ok()?;
+    let mut last = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("progress step=") {
+            if let Ok(step) = rest.split_whitespace().next()?.parse::<u64>() {
+                last = Some(step);
+            }
+        }
+    }
+    last
+}
+
+fn cmd_status(target: &str, json: bool, verify: bool) -> Result<i32, CliError> {
+    let dir = find_run_dir(target)?;
+    let result_path = dir.join("result.json");
+    let manifest_path = dir.join("manifest.json");
+    let phase;
+    let mut steps_completed = 0u64;
+    let mut steps_requested = 0u64;
+    let mut latest_residual: Option<f32> = None;
+    let mut warnings_count = 0usize;
+    let mut verification_verdict = "indeterminate".to_string();
+    let mut diagnostics: Vec<serde_json::Value> = Vec::new();
+    let mut actions: Vec<String> = Vec::new();
+    let mut artifacts = list_run_artifacts(&dir);
+    let mut eta: Option<f64> = None;
+    let mut approved = false;
+    let mut plan_hash_value: Option<String> = None;
+    let mut case_id = String::new();
+    let mut run_id = target.to_string();
+    if result_path.exists() {
+        let doc = read_result_file(&result_path)?;
+        run_id = doc.summary.job_id.clone();
+        case_id = doc.summary.case_id.clone();
+        steps_completed = doc.summary.steps_completed;
+        steps_requested = u64::from(doc.summary.steps_requested);
+        latest_residual = Some(doc.summary.residual);
+        warnings_count = doc.warnings.len();
+        verification_verdict = doc.verification.verdict.clone();
+        phase = if doc.execution_outcome.is_empty() {
+            match doc.summary.status.as_str() {
+                "ok" => "completed".to_string(),
+                other => other.to_string(),
+            }
+        } else {
+            doc.execution_outcome.clone()
+        };
+        for d in doc.diagnostics.iter().take(4) {
+            diagnostics.push(serde_json::json!({"code": d.code, "severity": d.severity, "message": d.message}));
+        }
+        for d in &doc.diagnostics {
+            for a in &d.suggested_actions {
+                if actions.len() < 5 {
+                    actions.push(a.action.clone());
+                }
+            }
+        }
+        if let Some(p) = &doc.provenance {
+            approved = p.approval.is_some();
+            plan_hash_value = p.approval.as_ref().map(|a| a.plan_hash.clone());
+        }
+        if !doc.outputs.is_empty() {
+            let mut all = artifacts.clone();
+            for o in &doc.outputs {
+                if !all.contains(o) {
+                    all.push(o.clone());
+                }
+            }
+            artifacts = all.into_iter().take(24).collect();
+        }
+    } else if manifest_path.exists() {
+        let raw = fs::read_to_string(&manifest_path)
+            .map_err(|e| CliError::Other(format!("failed to read manifest: {e}")))?;
+        let m: Manifest = serde_json::from_str(&raw)
+            .map_err(|e| CliError::Other(format!("failed to parse manifest: {e}")))?;
+        run_id = m.job_id.clone();
+        case_id = m.case_id.clone();
+        let alive = m.status == "running" && process_alive(m.pid);
+        phase = if alive {
+            "running".to_string()
+        } else if m.status == "running" {
+            "stale".to_string()
+        } else {
+            m.status.clone()
+        };
+        steps_completed = latest_progress_step(&dir.join("logs/solver.log")).unwrap_or(0);
+        let history = checks::parse_history_file(&dir.join("history.jsonl"));
+        latest_residual = history.last().map(|h| h.residual);
+        steps_requested = history.last().map(|_| 0).unwrap_or(0);
+        if phase == "stale" {
+            diagnostics.push(serde_json::json!({"code": "run_interrupted", "severity": "warning", "message": "manifest says running but PID is not alive"}));
+            actions.push("start a new approved run; resume from snapshot is unsupported".to_string());
+        }
+    } else {
+        return Err(CliError::invalid_with(
+            "result_not_found",
+            format!("no manifest or result in {}", dir.display()),
+            Some("target"),
+            None,
+        ));
+    }
+    let payload = serde_json::json!({
+        "run_id": run_id,
+        "case_id": case_id,
+        "phase": phase,
+        "steps_completed": steps_completed,
+        "steps_requested": steps_requested,
+        "latest_residual": latest_residual,
+        "warnings_count": warnings_count,
+        "verification_verdict": verification_verdict,
+        "diagnostics": diagnostics,
+        "suggested_actions": actions,
+        "artifacts": artifacts,
+        "eta": if eta.is_some() { serde_json::json!(eta) } else { serde_json::json!("unknown") },
+        "approved": approved,
+        "plan_hash": plan_hash_value,
+        "query": if verify { "verify" } else { "status" },
+    });
+    if json {
+        println!("{}", compact_json(&payload)?);
+    } else {
+        println!("job: {} phase: {}", run_id, phase);
+        println!(
+            "steps: {} / {} residual: {:?} warnings: {}",
+            steps_completed, steps_requested, latest_residual, warnings_count
+        );
+        println!("verification: {}", verification_verdict);
+        for d in &diagnostics {
+            if let Some(code) = d.get("code").and_then(|v| v.as_str()) {
+                println!("diagnostic: {code}");
+            }
+        }
+        for a in &actions {
+            println!("next: {a}");
+        }
+        println!("artifacts: {}", artifacts.join(", "));
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_benchmark(target: &str, json: bool) -> Result<i32, CliError> {
+    let doc = find_result(target)?;
+    let entry = load_benchmarks()
+        .into_iter()
+        .find(|b| b.case_id == doc.summary.case_id);
+    let Some(entry) = entry else {
+        let payload = serde_json::json!({
+            "found": false,
+            "case_id": doc.summary.case_id,
+            "hint": "no published benchmark entry for this case id in benchmarks/matrix.json",
+        });
+        if json {
+            println!("{}", compact_json(&payload)?);
+        } else {
+            println!("no benchmark entry for case {}", doc.summary.case_id);
+        }
+        return Ok(EXIT_OK);
+    };
+    let measured = match entry.metric.as_str() {
+        "cd" => Some(doc.summary.cd as f64),
+        "cl" => Some(doc.summary.cl as f64),
+        "residual" => Some(doc.summary.residual as f64),
+        "max_speed" => Some(doc.summary.max_speed as f64),
+        _ => None,
+    };
+    let Some(measured) = measured else {
+        return Err(CliError::invalid(
+            "unsupported benchmark metric in benchmarks/matrix.json",
+        ));
+    };
+    let error = if entry.reference.abs() > 1e-12 {
+        (measured - entry.reference).abs() / entry.reference.abs()
+    } else {
+        (measured - entry.reference).abs()
+    };
+    let passed = error <= entry.tolerance;
+    let payload = serde_json::json!({
+        "found": true,
+        "case_id": doc.summary.case_id,
+        "metric": entry.metric,
+        "reference": entry.reference,
+        "measured": measured,
+        "error": error,
+        "tolerance": entry.tolerance,
+        "passed": passed,
+        "note": entry.note,
+        "verification_verdict": doc.verification.verdict,
+        "run_id": doc.summary.job_id,
+    });
+    if json {
+        println!("{}", compact_json(&payload)?);
+    } else {
+        println!(
+            "{} {}: measured {:.4}, reference {:.4}, error {:.1}% (tolerance {:.0}%) -> {}",
+            payload["case_id"], entry.metric, measured, entry.reference, error * 100.0, entry.tolerance * 100.0,
+            if passed { "PASS" } else { "FAIL" }
+        );
+    }
+    Ok(EXIT_OK)
+}
+
 fn emit_error(err: &CliError, json_mode: bool) {
     if json_mode {
         match compact_json(&err.to_payload()) {
@@ -2026,6 +2569,8 @@ fn dispatch(cmd: Command) -> Result<i32, CliError> {
             steps,
             prefer_gpu,
             out_dir,
+            approve,
+            allow_outside_envelope,
         } => {
             let mut args = RunArgs::new(case_path);
             args.steps = Some(steps);
@@ -2036,12 +2581,16 @@ fn dispatch(cmd: Command) -> Result<i32, CliError> {
                 Some(RunBackend::Cpu)
             };
             args.analysis_override = Some("thermal".to_string());
+            args.approve = approve;
+            args.allow_outside_envelope = allow_outside_envelope;
             runner::run(&args)
         }
         Command::Info { json } => cmd_info(json),
         Command::Capabilities { .. } => cmd_capabilities(),
         Command::Inspect { input, json } => cmd_inspect(&input, json),
         Command::Plan(args) => cmd_plan(&args),
+        Command::Status { target, json, verify } => cmd_status(&target, json, verify),
+        Command::Benchmark { target, json } => cmd_benchmark(&target, json),
         Command::Result {
             target, json, full, ..
         } => cmd_result(&target, json, full),
